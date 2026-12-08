@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Фото-студія</title>
+<title>Nano Banana Студія</title>
 <style>
   :root { --bg:#0f1012; --panel:#17181b; --line:#26282d; --text:#e9e9ec; --muted:#8b8d95; --accent:#7aa2ff; --err:#ff7a7a; }
   * { box-sizing:border-box; }
@@ -48,7 +48,7 @@
 </head>
 <body>
 <aside>
-  <h1>Фото-студія <button class="ghost" id="openSettings">⚙️ Налаштування</button></h1>
+  <h1>🍌 Nano Banana <button class="ghost" id="openSettings">⚙️ Налаштування</button></h1>
   <div>
     <label>Опис зображення (промпт)</label>
     <textarea id="prompt" placeholder="Напр.: кінематографічний портрет кота-астронавта на Місяці, м'яке світло, 35 мм плівка"></textarea>
@@ -62,12 +62,16 @@
     <label>Формат</label>
     <div class="seg" id="aspect"></div>
   </div>
+  <div id="sizeBox">
+    <label>Якість</label>
+    <div class="seg" id="size"></div>
+  </div>
   <div>
     <label>Кількість</label>
     <div class="seg" id="count"></div>
   </div>
   <div id="refsBox">
-    <label>Референсні фото (лише для моделей Gemini)</label>
+    <label>Референсні фото (до 3) — для редагування або стилю</label>
     <div class="drop" id="drop">Перетягніть фото сюди або натисніть</div>
     <input type="file" id="file" accept="image/*" multiple hidden>
     <div class="refs" id="refs" style="margin-top:6px"></div>
@@ -90,14 +94,9 @@
   <div class="box">
     <h1>Налаштування</h1>
     <div>
-      <label>🆓 Pollinations-ключ (необов'язково, безкоштовний)</label>
-      <input type="password" id="pkey" placeholder="залиште порожнім — працює і без ключа">
-      <div class="hint" style="margin-top:6px">Моделі 🆓 працюють без ключа (повільніше, ~1 фото / 15 с). Безкоштовний ключ для швидшої роботи: <a href="https://enter.pollinations.ai" target="_blank">enter.pollinations.ai</a></div>
-    </div>
-    <div>
-      <label>Google Gemini API-ключ (для Imagen / Gemini — потрібен платний акаунт)</label>
+      <label>Google Gemini API-ключ</label>
       <input type="password" id="key" placeholder="AIza...">
-      <div class="hint" style="margin-top:6px">Отримати ключ: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Ключі зберігаються лише на цьому Mac.</div>
+      <div class="hint" style="margin-top:6px">Отримати ключ: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Ключ зберігається лише на цьому Mac.</div>
     </div>
     <div class="row" style="justify-content:flex-end; flex:none">
       <button class="ghost" id="closeSettings">Скасувати</button>
@@ -108,7 +107,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let info, state = { aspect: "1:1", count: 1, refs: [] };
+let info, state = { aspect: "1:1", count: 1, size: "1K", refs: [] };
 
 const api = async (path, body) => {
   const r = await fetch(path, body ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) } : {});
@@ -135,8 +134,7 @@ function refreshModel() {
   const counts = [1, 2, 3, 4].filter(n => n <= m.max);
   if (state.count > m.max) state.count = m.max;
   seg($("count"), counts, "count");
-  $("refsBox").style.opacity = m.kind === "gemini" ? 1 : .4;
-  $("refsBox").style.pointerEvents = m.kind === "gemini" ? "" : "none";
+  $("sizeBox").style.display = m.sizes ? "" : "none";
 }
 
 function card(item) {
@@ -159,8 +157,6 @@ function card(item) {
   d.querySelector('[data-a=ref]').onclick = async () => {
     const blob = await (await fetch(`/img/${encodeURIComponent(item.file)}`)).blob();
     addRef(blob);
-    const g = info.models.find(m => m.kind === "gemini");
-    if (currentModel().kind !== "gemini" && g) { $("model").value = g.id; refreshModel(); }
   };
   d.querySelector('[data-a=del]').onclick = async () => {
     if (!confirm("Видалити зображення?")) return;
@@ -203,7 +199,7 @@ function renderRefs() {
 async function generate() {
   const prompt = $("prompt").value.trim();
   if (!prompt) { $("msg").textContent = "Введіть опис зображення."; return; }
-  if (currentModel().kind !== "pollinations" && !info.has_key) { $("msg").textContent = "Для моделей Google потрібен ключ (⚙️ Налаштування). Або виберіть 🆓 модель."; return; }
+  if (!info.has_key) { $("settings").classList.add("on"); return; }
   $("msg").textContent = ""; $("go").disabled = true; $("go").textContent = "Генерую…";
   const phs = [];
   for (let i = 0; i < state.count; i++) {
@@ -215,7 +211,7 @@ async function generate() {
   try {
     const res = await api("/api/generate", {
       prompt, model: $("model").value, aspect: state.aspect, count: state.count,
-      negative: $("negative").value, refs: currentModel().kind === "gemini" ? state.refs.map(({mime, data}) => ({mime, data})) : []
+      negative: $("negative").value, size: state.size, refs: state.refs.map(({mime, data}) => ({mime, data}))
     });
     phs.forEach(p => p.remove());
     res.images.reverse().forEach(i => $("grid").prepend(card(i)));
@@ -232,6 +228,8 @@ async function generate() {
   info.models.forEach(m => $("model").add(new Option(m.name, m.id)));
   $("model").onchange = refreshModel;
   seg($("aspect"), info.aspects, "aspect");
+  seg($("size"), info.sizes, "size");
+  if (!info.has_key) $("settings").classList.add("on");
   refreshModel();
   $("outDir").textContent = "Зберігається у: " + info.output_dir;
   loadGallery();
@@ -248,11 +246,8 @@ $("viewer").onclick = () => $("viewer").classList.remove("on");
 $("openSettings").onclick = () => $("settings").classList.add("on");
 $("closeSettings").onclick = () => $("settings").classList.remove("on");
 $("saveKey").onclick = async () => {
-  const body = {};
-  if ($("key").value) body.api_key = $("key").value;
-  if ($("pkey").value) body.pollinations_key = $("pkey").value;
-  const r = await api("/api/settings", body);
-  info.has_key = r.has_key; $("key").value = ""; $("pkey").value = ""; $("settings").classList.remove("on");
+  const r = await api("/api/settings", { api_key: $("key").value });
+  info.has_key = r.has_key; $("key").value = ""; $("settings").classList.remove("on");
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape") { $("viewer").classList.remove("on"); $("settings").classList.remove("on"); } });
 </script>
