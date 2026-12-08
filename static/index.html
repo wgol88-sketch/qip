@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Фото-студія</title>
+<style>
+  :root { --bg:#0f1012; --panel:#17181b; --line:#26282d; --text:#e9e9ec; --muted:#8b8d95; --accent:#7aa2ff; --err:#ff7a7a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; background:var(--bg); color:var(--text); display:flex; height:100vh; overflow:hidden; }
+  aside { width:340px; flex:none; background:var(--panel); border-right:1px solid var(--line); padding:18px; display:flex; flex-direction:column; gap:14px; overflow-y:auto; }
+  main { flex:1; overflow-y:auto; padding:18px 22px; }
+  h1 { font-size:17px; margin:0; display:flex; justify-content:space-between; align-items:center; }
+  label { font-size:12px; color:var(--muted); display:block; margin-bottom:5px; }
+  textarea, select, input[type=text], input[type=password] { width:100%; background:#0f1012; color:var(--text); border:1px solid var(--line); border-radius:9px; padding:9px 10px; font:inherit; }
+  textarea { resize:vertical; min-height:120px; }
+  textarea:focus, select:focus, input:focus { outline:none; border-color:var(--accent); }
+  .row { display:flex; gap:10px; } .row > div { flex:1; }
+  .seg { display:flex; gap:6px; flex-wrap:wrap; }
+  .seg button { flex:1; min-width:48px; background:#0f1012; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:7px 0; cursor:pointer; font:inherit; font-size:12px; }
+  .seg button.on { border-color:var(--accent); color:var(--accent); }
+  .btn { background:var(--accent); color:#0b0d14; border:none; border-radius:10px; padding:11px; font:inherit; font-weight:600; cursor:pointer; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .ghost { background:none; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:5px 9px; cursor:pointer; font:inherit; font-size:12px; }
+  .refs { display:flex; gap:6px; flex-wrap:wrap; }
+  .refs .r { position:relative; width:58px; height:58px; border-radius:7px; overflow:hidden; border:1px solid var(--line); }
+  .refs .r img { width:100%; height:100%; object-fit:cover; }
+  .refs .r b { position:absolute; top:1px; right:4px; cursor:pointer; text-shadow:0 0 3px #000; }
+  .drop { border:1px dashed var(--line); border-radius:9px; padding:10px; text-align:center; color:var(--muted); font-size:12px; cursor:pointer; }
+  .drop.over { border-color:var(--accent); color:var(--accent); }
+  .msg { font-size:12px; color:var(--err); min-height:16px; white-space:pre-wrap; }
+  .hint { font-size:11px; color:var(--muted); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .card img { width:100%; display:block; cursor:zoom-in; background:#000; }
+  .card .meta { padding:9px 10px; font-size:12px; color:var(--muted); }
+  .card .meta p { margin:0 0 6px; color:var(--text); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .card .acts { display:flex; gap:5px; flex-wrap:wrap; }
+  .ph { aspect-ratio:1; display:flex; align-items:center; justify-content:center; color:var(--muted); background:linear-gradient(100deg,#17181b 30%,#22242a 50%,#17181b 70%); background-size:300% 100%; animation:sh 1.4s infinite linear; }
+  @keyframes sh { from{background-position:100% 0} to{background-position:0 0} }
+  .empty { color:var(--muted); text-align:center; margin-top:20vh; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center; z-index:9; padding:30px; }
+  .modal.on { display:flex; }
+  .modal img { max-width:100%; max-height:100%; border-radius:8px; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; width:440px; display:flex; flex-direction:column; gap:12px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Фото-студія <button class="ghost" id="openSettings">⚙️ Налаштування</button></h1>
+  <div>
+    <label>Опис зображення (промпт)</label>
+    <textarea id="prompt" placeholder="Напр.: кінематографічний портрет кота-астронавта на Місяці, м'яке світло, 35 мм плівка"></textarea>
+    <div class="hint">⌘ + Enter — згенерувати</div>
+  </div>
+  <div>
+    <label>Модель</label>
+    <select id="model"></select>
+  </div>
+  <div>
+    <label>Формат</label>
+    <div class="seg" id="aspect"></div>
+  </div>
+  <div>
+    <label>Кількість</label>
+    <div class="seg" id="count"></div>
+  </div>
+  <div id="refsBox">
+    <label>Референсні фото (лише для моделей Gemini)</label>
+    <div class="drop" id="drop">Перетягніть фото сюди або натисніть</div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <div class="refs" id="refs" style="margin-top:6px"></div>
+  </div>
+  <div>
+    <label>Чого уникати (необов'язково)</label>
+    <input type="text" id="negative" placeholder="текст, водяні знаки, розмиття">
+  </div>
+  <button class="btn" id="go">Згенерувати</button>
+  <div class="msg" id="msg"></div>
+  <div class="hint" id="outDir"></div>
+</aside>
+<main>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">Тут з'являться ваші зображення.</div>
+</main>
+
+<div class="modal" id="viewer"><img id="viewerImg" alt=""></div>
+<div class="modal" id="settings">
+  <div class="box">
+    <h1>Налаштування</h1>
+    <div>
+      <label>Google Gemini API-ключ</label>
+      <input type="password" id="key" placeholder="AIza...">
+      <div class="hint" style="margin-top:6px">Отримати ключ: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Ключ зберігається лише на цьому Mac.</div>
+    </div>
+    <div class="row" style="justify-content:flex-end; flex:none">
+      <button class="ghost" id="closeSettings">Скасувати</button>
+      <button class="btn" id="saveKey" style="flex:none; padding:8px 16px">Зберегти</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let info, state = { aspect: "1:1", count: 1, refs: [] };
+
+const api = async (path, body) => {
+  const r = await fetch(path, body ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+
+function seg(el, values, key, render = v => v) {
+  el.innerHTML = "";
+  values.forEach(v => {
+    const b = document.createElement("button");
+    b.textContent = render(v);
+    b.className = state[key] === v ? "on" : "";
+    b.onclick = () => { state[key] = v; seg(el, values, key, render); };
+    el.appendChild(b);
+  });
+}
+
+function currentModel() { return info.models.find(m => m.id === $("model").value); }
+
+function refreshModel() {
+  const m = currentModel();
+  const counts = [1, 2, 3, 4].filter(n => n <= m.max);
+  if (state.count > m.max) state.count = m.max;
+  seg($("count"), counts, "count");
+  $("refsBox").style.opacity = m.kind === "gemini" ? 1 : .4;
+  $("refsBox").style.pointerEvents = m.kind === "gemini" ? "" : "none";
+}
+
+function card(item) {
+  const d = document.createElement("div");
+  d.className = "card";
+  const date = item.created ? new Date(item.created * 1000).toLocaleString("uk-UA") : "";
+  d.innerHTML = `<img loading="lazy" src="/img/${encodeURIComponent(item.file)}">
+    <div class="meta"><p></p><div style="margin-bottom:6px">${item.model || ""} · ${item.aspect || ""} · ${date}</div>
+    <div class="acts">
+      <button class="ghost" data-a="reuse">↺ Промпт</button>
+      <button class="ghost" data-a="ref">＋ Як референс</button>
+      <a class="ghost" href="/img/${encodeURIComponent(item.file)}" download="${item.file}" style="text-decoration:none">⬇</a>
+      <button class="ghost" data-a="reveal">Finder</button>
+      <button class="ghost" data-a="del">🗑</button>
+    </div></div>`;
+  d.querySelector("p").textContent = item.prompt || "";
+  d.querySelector("img").onclick = () => { $("viewerImg").src = `/img/${encodeURIComponent(item.file)}`; $("viewer").classList.add("on"); };
+  d.querySelector('[data-a=reuse]').onclick = () => { $("prompt").value = item.prompt || ""; $("prompt").focus(); };
+  d.querySelector('[data-a=reveal]').onclick = () => api("/api/reveal", { file: item.file });
+  d.querySelector('[data-a=ref]').onclick = async () => {
+    const blob = await (await fetch(`/img/${encodeURIComponent(item.file)}`)).blob();
+    addRef(blob);
+    const g = info.models.find(m => m.kind === "gemini");
+    if (currentModel().kind !== "gemini" && g) { $("model").value = g.id; refreshModel(); }
+  };
+  d.querySelector('[data-a=del]').onclick = async () => {
+    if (!confirm("Видалити зображення?")) return;
+    await api("/api/delete", { file: item.file }); d.remove(); checkEmpty();
+  };
+  return d;
+}
+
+function checkEmpty() { $("empty").style.display = $("grid").children.length ? "none" : ""; }
+
+async function loadGallery() {
+  const items = await api("/api/gallery");
+  $("grid").innerHTML = "";
+  items.forEach(i => $("grid").appendChild(card(i)));
+  checkEmpty();
+}
+
+function addRef(file) {
+  if (state.refs.length >= 3) { $("msg").textContent = "Максимум 3 референси."; return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const [head, data] = reader.result.split(",");
+    state.refs.push({ mime: head.match(/data:(.*?);/)[1], data, url: reader.result });
+    renderRefs();
+  };
+  reader.readAsDataURL(file);
+}
+
+function renderRefs() {
+  $("refs").innerHTML = "";
+  state.refs.forEach((r, i) => {
+    const d = document.createElement("div");
+    d.className = "r";
+    d.innerHTML = `<img src="${r.url}"><b>×</b>`;
+    d.querySelector("b").onclick = () => { state.refs.splice(i, 1); renderRefs(); };
+    $("refs").appendChild(d);
+  });
+}
+
+async function generate() {
+  const prompt = $("prompt").value.trim();
+  if (!prompt) { $("msg").textContent = "Введіть опис зображення."; return; }
+  if (!info.has_key) { $("settings").classList.add("on"); return; }
+  $("msg").textContent = ""; $("go").disabled = true; $("go").textContent = "Генерую…";
+  const phs = [];
+  for (let i = 0; i < state.count; i++) {
+    const p = document.createElement("div");
+    p.className = "card"; p.innerHTML = `<div class="ph" style="aspect-ratio:${state.aspect.replace(":", "/")}">Генерую…</div>`;
+    $("grid").prepend(p); phs.push(p);
+  }
+  checkEmpty();
+  try {
+    const res = await api("/api/generate", {
+      prompt, model: $("model").value, aspect: state.aspect, count: state.count,
+      negative: $("negative").value, refs: currentModel().kind === "gemini" ? state.refs.map(({mime, data}) => ({mime, data})) : []
+    });
+    phs.forEach(p => p.remove());
+    res.images.reverse().forEach(i => $("grid").prepend(card(i)));
+  } catch (e) {
+    phs.forEach(p => p.remove());
+    $("msg").textContent = e.message;
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Згенерувати"; checkEmpty();
+  }
+}
+
+(async () => {
+  info = await api("/api/info");
+  info.models.forEach(m => $("model").add(new Option(m.name, m.id)));
+  $("model").onchange = refreshModel;
+  seg($("aspect"), info.aspects, "aspect");
+  refreshModel();
+  $("outDir").textContent = "Зберігається у: " + info.output_dir;
+  if (!info.has_key) $("settings").classList.add("on");
+  loadGallery();
+})();
+
+$("go").onclick = generate;
+$("prompt").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) generate(); });
+$("drop").onclick = () => $("file").click();
+$("file").onchange = e => { [...e.target.files].forEach(addRef); e.target.value = ""; };
+$("drop").ondragover = e => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over"); [...e.dataTransfer.files].filter(f => f.type.startsWith("image/")).forEach(addRef); };
+$("viewer").onclick = () => $("viewer").classList.remove("on");
+$("openSettings").onclick = () => $("settings").classList.add("on");
+$("closeSettings").onclick = () => $("settings").classList.remove("on");
+$("saveKey").onclick = async () => {
+  const r = await api("/api/settings", { api_key: $("key").value });
+  info.has_key = r.has_key; $("key").value = ""; $("settings").classList.remove("on");
+};
+document.addEventListener("keydown", e => { if (e.key === "Escape") { $("viewer").classList.remove("on"); $("settings").classList.remove("on"); } });
+</script>
+</body>
+</html>
