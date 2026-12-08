@@ -6,6 +6,8 @@
 import base64
 import json
 import os
+import random
+import urllib.parse
 import subprocess
 import sys
 import threading
@@ -24,9 +26,13 @@ if sys.platform != "darwin":
     CONFIG_DIR = Path.home() / ".config" / "fotostudio"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 OUTPUT_DIR = Path(os.environ.get("FOTOSTUDIO_OUTPUT", Path.home() / "Pictures" / "FotoStudio"))
+POLLINATIONS_FREE = os.environ.get("FOTOSTUDIO_POLL_FREE", "https://image.pollinations.ai/prompt")
+POLLINATIONS_KEYED = os.environ.get("FOTOSTUDIO_POLL_KEYED", "https://gen.pollinations.ai/image")
 API_ROOT = os.environ.get("FOTOSTUDIO_API_ROOT", "https://generativelanguage.googleapis.com/v1beta")
 
 MODELS = [
+    {"id": "pollinations:flux", "name": "🆓 FLUX (безкоштовно, Pollinations)", "kind": "pollinations", "max": 4},
+    {"id": "pollinations:turbo", "name": "🆓 Turbo (безкоштовно, швидко)", "kind": "pollinations", "max": 4},
     {"id": "imagen-4.0-generate-001", "name": "Imagen 4", "kind": "imagen", "max": 4},
     {"id": "imagen-4.0-ultra-generate-001", "name": "Imagen 4 Ultra", "kind": "imagen", "max": 1},
     {"id": "imagen-4.0-fast-generate-001", "name": "Imagen 4 Fast", "kind": "imagen", "max": 4},
@@ -51,6 +57,10 @@ def save_config(cfg):
         os.chmod(CONFIG_FILE, 0o600)
     except OSError:
         pass
+
+
+def pollinations_key():
+    return os.environ.get("POLLINATIONS_API_KEY") or load_config().get("pollinations_key", "")
 
 
 def api_key():
@@ -80,6 +90,10 @@ def _post(model, method, body):
             msg = json.loads(e.read()).get("error", {}).get("message", "")
         except Exception:
             msg = ""
+        low = msg.lower()
+        if e.code == 429 or "quota" in low or "billing" in low or "paid" in low:
+            raise ApiError("Ця модель Google недоступна на безкоштовному ключі (потрібен платний акаунт). "
+                           "Виберіть модель 🆓 FLUX — вона безкоштовна.\n\n" + msg)
         raise ApiError(f"Помилка Google API ({e.code}): {msg or e.reason}")
     except urllib.error.URLError as e:
         raise ApiError(f"Немає з'єднання з Google API: {e.reason}")
@@ -130,6 +144,65 @@ def generate_gemini(model, prompt, count, aspect, refs, negative):
         t.join()
     if not out:
         raise ApiError(errors[0] if errors else "Модель не повернула зображень.")
+    return out
+
+
+SIZES = {"1:1": (1024, 1024), "16:9": (1344, 768), "9:16": (768, 1344), "4:3": (1152, 864), "3:4": (864, 1152)}
+
+
+def generate_pollinations(model, prompt, count, aspect, negative):
+    w, h = SIZES[aspect]
+    key = pollinations_key()
+    text = prompt + (f". Avoid: {negative}" if negative else "")
+    out, errors = [], []
+
+    def one(i):
+        seed = random.randint(1, 2_000_000_000)
+        q = urllib.parse.urlencode({"model": model, "width": w, "height": h, "seed": seed,
+                                    "nologo": "true", "private": "true"})
+        enc = urllib.parse.quote(text, safe="")
+        if key:
+            url, headers = f"{POLLINATIONS_KEYED}/{enc}?{q}", {"Authorization": f"Bearer {key}"}
+        else:
+            url, headers = f"{POLLINATIONS_FREE}/{enc}?{q}", {}
+        headers["User-Agent"] = "FotoStudio/1.0"
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=180) as r:
+                    data, ctype = r.read(), r.headers.get("Content-Type", "image/jpeg")
+                if not ctype.startswith("image/"):
+                    raise ApiError("Сервіс повернув не зображення.")
+                out.append((data, ctype))
+                return
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt < 2:
+                    time.sleep(16)  # безкоштовний ліміт: ~1 запит / 15 с
+                    continue
+                if e.code in (401, 402, 403):
+                    errors.append("Pollinations вимагає ключ. Отримайте безкоштовний на enter.pollinations.ai "
+                                  "і вставте його в ⚙️ Налаштування.")
+                else:
+                    errors.append(f"Помилка Pollinations ({e.code}): {e.reason}")
+                return
+            except urllib.error.URLError as e:
+                errors.append(f"Немає з'єднання з Pollinations: {e.reason}")
+                return
+            except ApiError as e:
+                errors.append(str(e))
+                return
+
+    # без ключа — по черзі (ліміт), з ключем — паралельно
+    if key:
+        threads = [threading.Thread(target=one, args=(i,)) for i in range(count)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+    else:
+        for i in range(count):
+            if i:
+                time.sleep(15)
+            one(i)
+    if not out:
+        raise ApiError(errors[0] if errors else "Сервіс не повернув зображень.")
     return out
 
 
@@ -193,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self._file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
         if path == "/api/info":
-            return self._json({"models": MODELS, "aspects": ASPECTS, "has_key": bool(api_key()),
+            return self._json({"models": MODELS, "aspects": ASPECTS, "has_key": bool(api_key()), "has_poll_key": bool(pollinations_key()),
                                "output_dir": str(OUTPUT_DIR)})
         if path == "/api/gallery":
             return self._json(list_gallery())
@@ -210,9 +283,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if path == "/api/settings":
                 cfg = load_config()
-                cfg["api_key"] = body.get("api_key", "").strip()
+                for k in ("api_key", "pollinations_key"):
+                    if k in body and body[k] is not None:
+                        cfg[k] = body[k].strip()
                 save_config(cfg)
-                return self._json({"ok": True, "has_key": bool(api_key())})
+                return self._json({"ok": True, "has_key": bool(api_key()), "has_poll_key": bool(pollinations_key())})
             if path == "/api/generate":
                 prompt = (body.get("prompt") or "").strip()
                 if not prompt:
@@ -222,7 +297,9 @@ class Handler(BaseHTTPRequestHandler):
                 aspect = body.get("aspect") if body.get("aspect") in ASPECTS else "1:1"
                 negative = (body.get("negative") or "").strip()
                 refs = body.get("refs") or []
-                if model["kind"] == "imagen":
+                if model["kind"] == "pollinations":
+                    images = generate_pollinations(model["id"].split(":", 1)[1], prompt, count, aspect, negative)
+                elif model["kind"] == "imagen":
                     images = generate_imagen(model["id"], prompt, count, aspect, negative)
                 else:
                     images = generate_gemini(model["id"], prompt, count, aspect, refs, negative)

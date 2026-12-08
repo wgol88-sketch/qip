@@ -90,9 +90,14 @@
   <div class="box">
     <h1>Налаштування</h1>
     <div>
-      <label>Google Gemini API-ключ</label>
+      <label>🆓 Pollinations-ключ (необов'язково, безкоштовний)</label>
+      <input type="password" id="pkey" placeholder="залиште порожнім — працює і без ключа">
+      <div class="hint" style="margin-top:6px">Моделі 🆓 працюють без ключа (повільніше, ~1 фото / 15 с). Безкоштовний ключ для швидшої роботи: <a href="https://enter.pollinations.ai" target="_blank">enter.pollinations.ai</a></div>
+    </div>
+    <div>
+      <label>Google Gemini API-ключ (для Imagen / Gemini — потрібен платний акаунт)</label>
       <input type="password" id="key" placeholder="AIza...">
-      <div class="hint" style="margin-top:6px">Отримати ключ: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Ключ зберігається лише на цьому Mac.</div>
+      <div class="hint" style="margin-top:6px">Отримати ключ: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Ключі зберігаються лише на цьому Mac.</div>
     </div>
     <div class="row" style="justify-content:flex-end; flex:none">
       <button class="ghost" id="closeSettings">Скасувати</button>
@@ -198,7 +203,7 @@ function renderRefs() {
 async function generate() {
   const prompt = $("prompt").value.trim();
   if (!prompt) { $("msg").textContent = "Введіть опис зображення."; return; }
-  if (!info.has_key) { $("settings").classList.add("on"); return; }
+  if (currentModel().kind !== "pollinations" && !info.has_key) { $("msg").textContent = "Для моделей Google потрібен ключ (⚙️ Налаштування). Або виберіть 🆓 модель."; return; }
   $("msg").textContent = ""; $("go").disabled = true; $("go").textContent = "Генерую…";
   const phs = [];
   for (let i = 0; i < state.count; i++) {
@@ -229,7 +234,6 @@ async function generate() {
   seg($("aspect"), info.aspects, "aspect");
   refreshModel();
   $("outDir").textContent = "Зберігається у: " + info.output_dir;
-  if (!info.has_key) $("settings").classList.add("on");
   loadGallery();
 })();
 
@@ -244,8 +248,11 @@ $("viewer").onclick = () => $("viewer").classList.remove("on");
 $("openSettings").onclick = () => $("settings").classList.add("on");
 $("closeSettings").onclick = () => $("settings").classList.remove("on");
 $("saveKey").onclick = async () => {
-  const r = await api("/api/settings", { api_key: $("key").value });
-  info.has_key = r.has_key; $("key").value = ""; $("settings").classList.remove("on");
+  const body = {};
+  if ($("key").value) body.api_key = $("key").value;
+  if ($("pkey").value) body.pollinations_key = $("pkey").value;
+  const r = await api("/api/settings", body);
+  info.has_key = r.has_key; $("key").value = ""; $("pkey").value = ""; $("settings").classList.remove("on");
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape") { $("viewer").classList.remove("on"); $("settings").classList.remove("on"); } });
 </script>
