@@ -44,11 +44,50 @@
   .modal img { max-width:100%; max-height:100%; border-radius:8px; }
   .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; width:440px; display:flex; flex-direction:column; gap:12px; }
   a { color:var(--accent); }
+  .tabs { display:flex; gap:6px; }
+  .tabs button { flex:1; background:#0f1012; border:1px solid var(--line); color:var(--muted); border-radius:9px; padding:8px; cursor:pointer; font:inherit; }
+  .tabs button.on { color:var(--text); border-color:var(--accent); }
+  .pane { display:flex; flex-direction:column; gap:14px; }
+  .pane.hidden, .pane[hidden] { display:none; }
+  .log { background:#0b0c0e; border:1px solid var(--line); border-radius:9px; padding:8px; font:11px/1.45 ui-monospace, Menlo, monospace; color:#b9bbc3; height:180px; overflow-y:auto; white-space:pre-wrap; }
+  .steps { font-size:12px; color:var(--muted); margin:0; padding-left:18px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#555; margin-right:6px; }
+  .dot.on { background:#4cd07d; }
 </style>
 </head>
 <body>
 <aside>
   <h1>🍌 Nano Banana <button class="ghost" id="openSettings">⚙️ Налаштування</button></h1>
+  <div class="tabs"><button class="on" data-tab="api">🍌 Nano Banana API</button><button data-tab="flow">🌊 Google Flow</button></div>
+  <div class="pane" id="pane-flow" hidden>
+    <ol class="steps">
+      <li>Натисніть «Відкрити Chrome». Першого разу увійдіть у свій Google-акаунт.</li>
+      <li>У Flow відкрийте проєкт і вручну виберіть режим зображень, модель і формат.</li>
+      <li>Вставте промпти (по одному на рядок) і натисніть «Старт».</li>
+    </ol>
+    <div class="row" style="align-items:center"><div><span class="dot" id="chromeDot"></span><span id="chromeTxt">Chrome не відкрито</span></div>
+      <button class="ghost" id="flowOpen" style="flex:none">Відкрити Chrome</button></div>
+    <div>
+      <label>Промпти — по одному на рядок</label>
+      <textarea id="flowPrompts" style="min-height:150px" placeholder="кіт-астронавт на Місяці, кінематографічне світло&#10;старе місто вночі під дощем, неон"></textarea>
+    </div>
+    <div class="row">
+      <div><label>Пауза між промптами, с</label><input type="text" id="flowDelay" value="10"></div>
+      <div><label>Фото на промпт (0 = авто)</label><input type="text" id="flowPer" value="0"></div>
+    </div>
+    <div class="row">
+      <button class="btn" id="flowStart">▶ Старт</button>
+      <button class="ghost" id="flowStop" style="flex:none">⏹ Стоп</button>
+    </div>
+    <div class="hint" id="flowProgress"></div>
+    <div class="log" id="flowLog"></div>
+    <div class="row" style="align-items:center">
+      <div class="hint">Не працює? Натисніть «Діагностика» й надішліть файли розробнику.</div>
+      <button class="ghost" id="flowDiag" style="flex:none">🩺 Діагностика</button>
+    </div>
+    <div class="hint">⚠️ Автоматизація порушує правила Google. Можливі обмеження акаунта, тому краще використовуйте окремий акаунт.</div>
+  </div>
+  <div class="pane" id="pane-api">
   <div>
     <label>Опис зображення (промпт)</label>
     <textarea id="prompt" placeholder="Напр.: кінематографічний портрет кота-астронавта на Місяці, м'яке світло, 35 мм плівка"></textarea>
@@ -81,6 +120,7 @@
     <input type="text" id="negative" placeholder="текст, водяні знаки, розмиття">
   </div>
   <button class="btn" id="go">Згенерувати</button>
+  </div>
   <div class="msg" id="msg"></div>
   <div class="hint" id="outDir"></div>
 </aside>
@@ -229,7 +269,6 @@ async function generate() {
   $("model").onchange = refreshModel;
   seg($("aspect"), info.aspects, "aspect");
   seg($("size"), info.sizes, "size");
-  if (!info.has_key) $("settings").classList.add("on");
   refreshModel();
   $("outDir").textContent = "Зберігається у: " + info.output_dir;
   loadGallery();
@@ -250,6 +289,45 @@ $("saveKey").onclick = async () => {
   info.has_key = r.has_key; $("key").value = ""; $("settings").classList.remove("on");
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape") { $("viewer").classList.remove("on"); $("settings").classList.remove("on"); } });
+
+// ---------- Google Flow ----------
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("pane-api").hidden = b.dataset.tab !== "api"; $("pane-flow").hidden = b.dataset.tab !== "flow";
+  $("pane-api").classList.toggle("hidden", b.dataset.tab !== "api");
+  localStorage.tab = b.dataset.tab;
+  if (b.dataset.tab === "flow") pollFlow();
+});
+$("flowPrompts").value = localStorage.flowPrompts || "";
+$("flowPrompts").oninput = () => localStorage.flowPrompts = $("flowPrompts").value;
+let flowSaved = -1, flowTimer;
+async function pollFlow() {
+  clearTimeout(flowTimer);
+  try {
+    const s = await api("/api/flow/status");
+    $("chromeDot").classList.toggle("on", s.chrome);
+    $("chromeTxt").textContent = s.chrome ? "Chrome підключено" : "Chrome не відкрито";
+    const atBottom = $("flowLog").scrollTop + $("flowLog").clientHeight >= $("flowLog").scrollHeight - 5;
+    $("flowLog").textContent = s.log.join("\n");
+    if (atBottom) $("flowLog").scrollTop = $("flowLog").scrollHeight;
+    $("flowProgress").textContent = s.total ? `Виконано ${s.done} з ${s.total} · збережено фото: ${s.saved}` : "";
+    $("flowStart").disabled = s.running;
+    $("flowStart").textContent = s.running ? "Працює…" : "▶ Старт";
+    if (s.saved !== flowSaved) { if (flowSaved !== -1) loadGallery(); flowSaved = s.saved; }
+  } catch (e) {}
+  if (!$("pane-flow").hidden) flowTimer = setTimeout(pollFlow, 1500);
+}
+$("flowOpen").onclick = () => api("/api/flow/open", {}).then(pollFlow);
+$("flowDiag").onclick = () => api("/api/flow/diagnose", {}).then(pollFlow);
+$("flowStop").onclick = () => api("/api/flow/stop", {}).then(pollFlow);
+$("flowStart").onclick = async () => {
+  $("msg").textContent = "";
+  try {
+    await api("/api/flow/start", { prompts: $("flowPrompts").value, delay: $("flowDelay").value, per_prompt: $("flowPer").value });
+  } catch (e) { $("msg").textContent = e.message; }
+  pollFlow();
+};
+if (localStorage.tab === "flow") document.querySelector('.tabs [data-tab=flow]').click();
 </script>
 </body>
 </html>

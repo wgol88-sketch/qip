@@ -142,7 +142,7 @@ def list_gallery():
         return []
     items = []
     for p in sorted(OUTPUT_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-        if p.suffix.lower() in (".png", ".jpg", ".jpeg"):
+        if p.suffix.lower() in (".png", ".jpg", ".jpeg") and not p.name.startswith("flow-diagnose"):
             meta = {}
             mp = p.with_name(p.name + ".json")
             if mp.exists():
@@ -152,6 +152,12 @@ def list_gallery():
                     pass
             items.append({"file": p.name, **meta})
     return items
+
+
+# ---------- Google Flow (керування браузером) ----------
+from flow_bot import FlowBot  # noqa: E402
+
+flow = FlowBot(CONFIG_DIR / "chrome-profile", OUTPUT_DIR, save_images, load_config)
 
 
 # ---------- HTTP ----------
@@ -186,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/info":
             return self._json({"models": MODELS, "aspects": ASPECTS, "has_key": bool(api_key()), "sizes": IMAGE_SIZES,
                                "output_dir": str(OUTPUT_DIR)})
+        if path == "/api/flow/status":
+            return self._json(flow.status())
         if path == "/api/gallery":
             return self._json(list_gallery())
         if path.startswith("/img/"):
@@ -217,6 +225,25 @@ class Handler(BaseHTTPRequestHandler):
                 images = generate_gemini(model["id"], prompt, count, aspect, refs, negative, size)
                 meta = {"prompt": prompt, "model": model["name"] + (f" {size}" if size else ""), "aspect": aspect, "created": time.time()}
                 return self._json({"images": save_images(images, meta)})
+            if path == "/api/flow/open":
+                flow.open_chrome()
+                return self._json({"ok": True})
+            if path == "/api/flow/start":
+                prompts = [l.strip() for l in (body.get("prompts") or "").splitlines() if l.strip()]
+                if not prompts:
+                    return self._json({"error": "Введіть хоча б один промпт (по одному на рядок)."}, 400)
+                try:
+                    flow.start(prompts, max(3, int(body.get("delay", 10))), int(body.get("per_prompt") or 0),
+                               max(30, int(body.get("timeout", 240))))
+                except RuntimeError as e:
+                    return self._json({"error": str(e)}, 409)
+                return self._json({"ok": True})
+            if path == "/api/flow/stop":
+                flow.stop()
+                return self._json({"ok": True})
+            if path == "/api/flow/diagnose":
+                flow.diagnose()
+                return self._json({"ok": True})
             if path == "/api/delete":
                 name = Path(body.get("file", "")).name
                 for f in (OUTPUT_DIR / name, OUTPUT_DIR / (name + ".json")):
