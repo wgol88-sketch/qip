@@ -605,6 +605,52 @@ class DocMixin:
         (self.dir(p["id"]) / "description.txt").write_text("\n".join(lines), encoding="utf-8")
 
     # --- заміна кадру
+    def more_video(self, pid):
+        """Замінює частину фото на відео. Де доречного відео немає, фото лишається."""
+        from studio import VideoError
+        p = self.load(pid)
+        if p.get("mode") != "doc" or not self.view_doc(p)["ready"]:
+            raise VideoError("Спершу дочекайтеся, поки знайдуться всі фото.")
+
+        def go():
+            brain, inside, shots = self.doc_brain(p["model"]), self.inserted(p), p["shots"]
+            photos = [k for k, s in enumerate(shots) if k not in inside and (not s.get("media") or s["media"]["photo"] and s["media"]["source"] != "Свій файл")]
+            if "moving" not in p:
+                plan = {}
+                for at in range(0, len(photos), 60):
+                    self.stage("Claude вирішує, де потрібне відео", at, len(photos))
+                    part = photos[at:at + 60]
+                    for x in brain.moving(p["title"], [(k, shots[k]["text"], shots[k].get("show", "")) for k in part]):
+                        if x["shot"] in part and x["queries"]:
+                            plan[str(x["shot"])] = {"show": x["show"][:400], "queries": [q[:120] for q in x["queries"]][:3]}
+                p["moving"], p["moved"] = plan, 0
+                self.save(p)
+            todo = [k for k in photos if str(k) in p["moving"]]  # після зупинки продовжуємо з того самого місця
+            for at in range(0, len(todo), ROWS):
+                self.stage("Шукаю відео замість фото", at, len(todo))
+                batch, used = todo[at:at + ROWS], {s["media"]["id"] for s in shots if s.get("media")}
+                want = {k: p["moving"][str(k)] for k in batch}
+                with ThreadPoolExecutor(4) as pool:
+                    got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True), batch)))
+                seen = {**p, "shots": [{**s, **want.get(k, {})} for k, s in enumerate(shots)]}
+                rows = {r["row"]: r for r in self.look_at(seen, got, brain)}
+                for k in batch:
+                    s, r = shots[k], rows.get(k) or {"best": []}
+                    now = (s.get("media") or {}).get("id")
+                    old = sorted(s.get("options", []), key=lambda o: o["id"] != now)  # теперішнє фото лишається серед варіантів
+                    for it in [got[k][i] for i in r["best"] if 0 <= i < len(got[k])]:
+                        if it["id"] not in used and self.take(p, s, it, r["x"], r["y"]):
+                            used.add(it["id"])
+                            s["options"], s["video"] = (old[:1] + got[k] + old[1:])[:COLS * 2], True
+                            p["dirty"], p["moved"] = True, p["moved"] + 1
+                            break
+                    del p["moving"][str(k)]
+                self.save(p)
+            self.log(f"Відео замість фото: {p['moved']}. Перегляньте кадри й натисніть «Зібрати відео».")
+            del p["moving"]
+            self.save(p)
+        self.start(p["id"], go)
+
     def edit_shot(self, body):
         from studio import VIDEO_DIR, VideoError
         p, k, act = self.load(body.get("id")), int(body.get("shot", -1)), body.get("action")

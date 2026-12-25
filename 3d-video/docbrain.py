@@ -141,6 +141,17 @@ For every shot, in order:
             obj(shots=list_(obj(show=text_(), video=dict(type="boolean"), queries=list_(text_()), graphic=GRAPHIC)), models=list_(obj(**{"from": dict(type="integer"), "to": dict(type="integer")}))))
         return out
 
+    def moving(self, title, shots):
+        """shots: [(номер, текст, що на фото)]. Які фото можна чесно замінити рухомими кадрами."""
+        listing = "\n".join(f"{k}: \"{text}\" Photo shows: {show}" for k, text, show in shots)
+        return self.ask("You are a careful documentary picture editor.", f"""Documentary: "{title}". These shots now use photographs:
+{listing}
+
+The film needs more movement. Pick the shots where real footage would serve the narration as well as the photograph: ships at sea, harbours, cranes, shipyards, welding, machines, control rooms, waves, city streets, crowds.
+Leave out shots about one particular ship, person, document, object or place by name, unless that very subject was certainly filmed: there the photograph is the proof, and footage of something else would mislead.
+For each picked shot: `show`: the moving picture to look for, in English, right for the era. `queries`: 3 English searches of 2-3 words, from specific to general; the last one is something stock footage and old newsreels are sure to have. Neighbouring shots get different queries.""",
+            obj(shots=list_(obj(shot=dict(type="integer"), show=text_(), queries=list_(text_())))))["shots"]
+
     def choose(self, title, rows, sheet):
         """rows: [(номер, текст, що показати, [назви кандидатів])]. На аркуші кожен ряд — один кадр."""
         listing = "\n".join(f"Row {n}: \"{text}\" Wanted: {show}\n" + "\n".join(f"   {k}: {name}" for k, name in enumerate(names) if name) for n, text, show, names in rows)

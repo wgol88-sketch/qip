@@ -172,6 +172,23 @@ class Documentary(App):
         self.assertEqual(self.wait()["error"], "")
         clip = d / "media" / self.call("/api/project?id=" + pid)["shots"][k]["media"]["file"]
         self.assertAlmostEqual(float(self.probe(clip, "format=duration")[0]), 12, delta=.5)
+        # «Більше відео»: перше фото Claude лишив, решту замінено, озвучку не чіпаємо
+        before = self.call("/api/project?id=" + pid)["shots"]
+        photos = [i for i, x in enumerate(before) if x["media"] and x["media"]["photo"]]
+        self.assertGreater(len(photos), 1)
+        self.call("/api/more-video", {"id": pid})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p = self.call("/api/project?id=" + pid)
+        self.assertEqual(p["shots"][photos[0]]["media"], before[photos[0]]["media"])
+        changed = [i for i in photos if not p["shots"][i]["media"]["photo"]]
+        self.assertTrue(changed and p["dirty"], j["log"])
+        ids = [x["media"]["id"] for x in p["shots"] if x["media"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn(before[changed[0]]["media"]["id"], [o["id"] for o in p["shots"][changed[0]]["options"]], "фото можна повернути")
+        self.call("/api/resume", {"id": pid})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertFalse(self.call("/api/project?id=" + pid)["dirty"])
         self.call("/api/keys", {"pexels_key": "secret"})
         self.assertEqual((self.call("/api/info")["keys"], oct((self.tmp / "video" / "config.json").stat().st_mode)[-3:]), (["pexels_key"], "600"))
 

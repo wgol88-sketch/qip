@@ -86,6 +86,9 @@ elif "The narration is cut into" in text:
     day = [I("Reveille", 6), I("Taps", 22)]
     gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
     out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3]} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
+elif "These shots now use photographs" in text:
+    rows = [int(x) for x in re.findall(r"^(\d+): ", text, re.M)]
+    out = {"shots": [{"shot": x, "show": "waves", "queries": ["sea waves", "harbor"]} for x in rows[1:]] + [{"shot": 999, "show": "x", "queries": ["x"]}]}
 elif "Each row of the image" in text:
     assert arg("--model") == "sonnet" and images
     rows = [int(x) for x in re.findall(r"Row (\d+):", text)]; k = count("choose")
