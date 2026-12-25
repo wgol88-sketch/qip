@@ -128,6 +128,8 @@
   <div class="hint">Wikimedia Commons (фото) та Internet Archive (стара кінохроніка) працюють без ключів. Для сучасних відео додайте ключ Pixabay. Pexels зараз призупинив видачу нових ключів. Зберігаються лише на цьому Mac.</div>
   <div><label class="t" for="kP">Pexels <span id="sP"></span> · <a href="https://www.pexels.com/api/" target="_blank" rel="noreferrer">отримати</a></label><input type="password" id="kP"></div>
   <div><label class="t" for="kX">Pixabay <span id="sX"></span> · <a href="https://pixabay.com/api/docs/" target="_blank" rel="noreferrer">отримати</a></label><input type="password" id="kX"></div>
+  <div><label class="t" for="kC">Контакт для Wikimedia, необов'язково <span id="sC"></span></label><input type="text" id="kC" placeholder="https://www.youtube.com/@назва"></div>
+  <div class="hint">Адреса вашого каналу. З нею Wikimedia дозволяє 200 запитів за хвилину замість 10. Її бачитиме лише Wikimedia.</div>
   <label class="check"><input type="checkbox" id="bySa"> Брати й фото з ліцензією CC BY-SA</label>
   <div class="hint">Їх багато серед німецьких архівних фото. Умова: вказати автора, а якщо ваше відео вважатиметься переробкою фото, поширювати його під такою самою ліцензією.</div>
   <div class="row"><button class="btn" id="saveKeys">Зберегти</button><button class="ghost" data-close>Закрити</button></div>
@@ -160,7 +162,7 @@ const options = (el, list) => { const old = el.value; el.innerHTML = list.map(([
 
 async function loadInfo(select) {
   info = await api("info"); const langs = Object.entries(info.langs);
-  $("sP").textContent = info.keys.includes("pexels_key") ? "✓ збережено" : ""; $("sX").textContent = info.keys.includes("pixabay_key") ? "✓ збережено" : ""; $("bySa").checked = info.keys.includes("by_sa");
+  $("sP").textContent = info.keys.includes("pexels_key") ? "✓ збережено" : ""; $("sX").textContent = info.keys.includes("pixabay_key") ? "✓ збережено" : ""; $("sC").textContent = info.keys.includes("contact") ? "✓ збережено" : ""; $("bySa").checked = info.keys.includes("by_sa");
   options($("model"), Object.entries(info.models));
   options($("lang"), langs); options($("vLang"), langs.filter(l => l[0] !== "uk"));
   options($("aspect"), info.aspects.map(a => [a, {"16:9":"16:9 YouTube","9:16":"9:16 Shorts"}[a]])); fillVoices(select); setMode(mode);
@@ -302,7 +304,7 @@ $("stop").onclick = () => api("stop", {});
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $("openKeys").onclick = () => $("mKeys").classList.add("on");
 $("insert3d").onchange = () => $("insertHint").textContent = ["third", "half", "all"].includes($("insert3d").value) ? ($("insert3d").value === "all" ? "Глави приблизно по 3 хвилини, кожна з кількох сцен. Оберіть це до написання сценарію: текст пишеться під анімацію. " : "") + "Кожна сцена до хвилини будується приблизно 5–10 хвилин і витрачає ліміт Claude. Після ліміту натисніть «Продовжити»: готові сцени збережено." : "";
-$("saveKeys").onclick = async () => { await api("keys", { pexels_key:$("kP").value, pixabay_key:$("kX").value, by_sa:$("bySa").checked }); $("kP").value = $("kX").value = ""; await loadInfo($("voice").value); $("mKeys").classList.remove("on"); };
+$("saveKeys").onclick = async () => { try { await api("keys", { pexels_key:$("kP").value, pixabay_key:$("kX").value, contact:$("kC").value.trim(), by_sa:$("bySa").checked }); } catch (e) { return alert(e.message); } $("kP").value = $("kX").value = $("kC").value = ""; await loadInfo($("voice").value); $("mKeys").classList.remove("on"); };
 $("shSearch").onclick = () => editShot({ action:"search", query:$("shQ").value, video:$("shV").checked }); $("shNo").onclick = () => editShot({ action:"nographic" });
 $("shF").onchange = async () => { const f = $("shF").files[0]; if (f) try { editShot({ action:"upload", file:await upload(f) }); } catch (e) { $("shMsg").textContent = e.message; } };
 $("openClaude").onclick = () => { $("mClaude").classList.add("on"); loadClaude(); }; $("cCheck").onclick = loadClaude;

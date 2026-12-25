@@ -16,6 +16,8 @@ ARCHIVE = os.environ.get("VIDEO3D_ARCHIVE_ROOT", "https://archive.org")
 TRUSTED = "(collection:(prelinger OR FedFlix OR universal_newsreels) OR (licenseurl:*publicdomain* AND creator:(Navy OR Army OR \"Atomic Energy\" OR \"Department of\" OR \"Coast Guard\")))"
 FREE = r"(?i)(public domain|pd\b|cc0|cc[ -]by[ -]\d|no restrictions)"
 FREE_SA = FREE[:-1] + r"|cc[ -]by[ -]sa)"  # лише якщо автор відео сам це дозволив
+SLOW = 6.5 if COMMONS.startswith("https") else 0  # Wikimedia дозволяє програмам без входу лише кілька запитів за хвилину
+contact = [""]  # адреса, яку автор сам вказав для Wikimedia: з нею ліміт 200 запитів за хвилину замість 10
 PAUSE = 0.35 if COMMONS.startswith("https") else 0
 _locks, _last, _guard = {}, {}, threading.Lock()
 
@@ -24,18 +26,26 @@ class MediaError(Exception):
     pass
 
 
+def set_contact(text):
+    text = (text or "").strip()
+    contact[0] = text if re.fullmatch(r"https?://[\w./@%~?=&+-]+|[\w.+-]+@[\w-]+(\.[\w-]+)+", text, re.ASCII) else ""
+    return contact[0]
+
+
 def http(url, headers=None, timeout=60, stopped=lambda: False, patience=90):
     """Один запит за раз до кожного сайту. На «забагато запитів» чекає й повторює, разом не довше за patience секунд."""
     end = time.time() + patience
     host = urllib.parse.urlsplit(url).netloc
+    ours = contact[0] and (url.startswith(COMMONS) or host.endswith(".wikimedia.org"))  # іншим сайтам контакт не передається
+    agent = f"Video3D/1.0 ({contact[0]})" if ours else "Video3D/1.0 (desktop video editor)"
     with _guard:
         lock = _locks.setdefault(host, threading.Lock())
     for attempt in range(5):
         with lock:
-            time.sleep(max(0, _last.get(host, 0) + (PAUSE if "/api" in url or "search" in url else PAUSE / 5) - time.time()))
+            time.sleep(max(0, _last.get(host, 0) + ((SLOW and .5 if ours else SLOW) if url.startswith(COMMONS + "/w/api") else PAUSE if "/api" in url or "search" in url else PAUSE / 5) - time.time()))
             _last[host] = time.time()
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Video3D/1.0 (desktop video editor)", **(headers or {})}), timeout=timeout) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": agent, **(headers or {})}), timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code not in (429, 503) or attempt == 4:
@@ -83,12 +93,12 @@ def busy():
     return time.time() < _busy[0]
 
 
-def commons(query, video, get, stopped=lambda: False, log=lambda t: None, sa=False, **_):
+def commons(query, video, get, stopped=lambda: False, log=lambda t: None, sa=False, limit=15, **_):
     """Пошук, а якщо він перевантажений, то категорії: вони працюють окремо від пошуку."""
     if not busy():
         try:
             kind = "video" if video else "bitmap"
-            q = _q(action="query", format="json", generator="search", gsrnamespace=6, gsrlimit=15, gsrsearch=f"{query} filetype:{kind}",
+            q = _q(action="query", format="json", generator="search", gsrnamespace=6, gsrlimit=limit, gsrsearch=f"{query} filetype:{kind}",
                    **INFO[video])
             return _files(wiki(f"{COMMONS}/w/api.php?{q}", get, stopped, 1).get("query") or {}, video, sa)
         except RuntimeError as e:
@@ -138,6 +148,7 @@ def _files(query, video, sa=False):
             continue
         item = {"id": f"commons-{v['pageid']}", "source": "Wikimedia Commons", "page": info.get("descriptionurl", ""), "name": re.sub(r"^File:|\.\w+$", "", v.get("title", ""))[:140],
                 "author": f"{re.sub(chr(10), ' ', meta.get('Artist', ''))[:80].strip() or 'автор невідомий'} ({lic})"}
+        item["about"] = meta.get("ImageDescription", "")[:300]
         if video:
             files = [(d["width"], d["height"], d["src"]) for d in info.get("derivatives", []) if d.get("width") and "video" in d.get("type", "") and d.get("height", 0) <= 1080]
             if not files or max(f[1] for f in files) < 480 or info.get("duration", 0) < 3:
@@ -221,16 +232,61 @@ def pick_file(files, w, h):
     return min(enough, key=lambda f: f[0] * f[1]) if enough else max(files, key=lambda f: f[0] * f[1])
 
 
-def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), only=False):
+def collect(library, videos, photos, sa, log, stopped, stage, save):
+    """Збирає бібліотеку Wikimedia для всього фільму кількома десятками запитів. library: {"todo": [запити], "items": {id: файл}}."""
+    get = lambda url, headers=None: http(url, headers, 40, stopped, 120)
+    work = [[q, kind] for kind, on in ((False, photos), (True, videos)) if on for q in library["queries"][:None if kind is False or not photos else 8]]
+    left = library.setdefault("todo", work)
+    total, failed = len(left), 0
+    while left:
+        stage(total - len(left), total)
+        q, kind = left[0]
+        try:
+            for f in commons(q, kind, get, stopped, log, sa, 50):
+                old = library["items"].setdefault(f["id"], f)
+                old["found"] = (old.get("found", "") + " " + q)[:300]
+            failed = 0
+        except MediaError:
+            raise
+        except Exception as e:
+            failed += 1
+            log(f"⚠️ Wikimedia: «{q}» не вдалося ({getattr(e, 'code', None) or str(e)[:60]}).")
+            if failed == 3:  # решту спробуємо під час наступного «Продовжити»
+                break
+        left.pop(0)
+        save()
+    log(f"Бібліотека Wikimedia: {len(library['items'])} файлів.")
+
+
+def shelf(library, query, video, seen, offered):
+    """Файли бібліотеки, найближчі до запиту; ті, що вже пропонувались, ідуть далі в черзі."""
+    words = {w[:max(4, len(w) - 2)].lower() for w in re.findall(r"\w{3,}", query)}
+    rated = []
+    for f in list(library["items"].values()):
+        if f["photo"] == video or f["id"] in seen:
+            continue
+        name, more = f["name"].lower(), f"{f.get('about', '')} {f.get('found', '')}".lower()
+        score = sum(2 if w in name else w in more for w in words)
+        if score:
+            rated.append((-score, f["id"]))
+    with _guard:  # сусідні кадри шукають одночасно й мають отримати різні фото
+        best = [i for _, i in sorted((offered.get(i, 0) * 2 + r, i) for r, i in rated)[:4]]
+        offered.update({i: offered.get(i, 0) + 1 for i in best})
+    return [library["items"][i] for i in best]
+
+
+def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), only=False, library=None, offered=None, patience=8):
     """Кандидати з усіх джерел упереміш, без повторів."""
-    get = lambda url, headers=None: http(url, headers, 15, stopped, 8)
-    sources = [(commons, None), (archive, None)] + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
+    get = lambda url, headers=None: http(url, headers, 15, stopped, patience)
+    offered = {} if offered is None else offered
+    sources = [(archive, None)] if library else [(commons, None), (archive, None)]
+    sources = sources + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
     found, seen, answered = [], set(used), 0
     for q in queries:
         for kind in ([True] if only else [True, False] if video else [False, True]):
             if len(found) >= most:
                 break
-            lists = []
+            lists = [shelf(library, q, kind, seen, offered)] if library else []
             for fn, key in sources:
                 if _rest.get(fn.__name__, 0) > time.time():  # гальмує: поки обходимося без нього
                     continue
@@ -255,6 +311,6 @@ def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), 
                         found.append(items[row])
         if len(found) >= most:
             break
-    if queries and not answered:  # краще зупинитися, ніж зібрати відео без фото
+    if queries and not answered and not library:  # краще зупинитися, ніж зібрати відео без фото
         raise MediaError("Сайти з фото зараз не відповідають. Зачекайте кілька хвилин і натисніть «Продовжити»: зроблене збережено.")
     return found

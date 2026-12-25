@@ -17,7 +17,7 @@ from style import PACE
 from sound import write_bed  # noqa: F401  (потрібен студії)
 from tts_worker import RATE, read_wav, write_wav
 
-KEYS = ("pexels_key", "pixabay_key", "by_sa")
+KEYS = ("pexels_key", "pixabay_key", "by_sa", "contact")
 CHAPTER_PAUSE = 0.8
 ROWS, COLS = 6, 6  # кадрів і кандидатів на одному аркуші для вибору
 
@@ -118,6 +118,7 @@ class DocMixin:
                 out.update({k: v for k, v in json.loads(f.read_text(encoding="utf-8")).items() if k in KEYS and v})
             except (OSError, ValueError):
                 continue
+        media.set_contact(out.get("contact"))
         return out
 
     def learn_pace(self, lang, words, seconds):
@@ -143,6 +144,11 @@ class DocMixin:
             cfg = {}
         if "by_sa" in body:
             cfg["by_sa"] = "1" if body["by_sa"] else ""
+        if str(body.get("contact") or "").strip():
+            from studio import VideoError
+            if not media.set_contact(body["contact"]):
+                raise VideoError("Контакт має бути поштою або адресою, що починається з https://")
+            cfg["contact"] = media.contact[0]
         cfg.update({k: str(body[k]).strip() for k in KEYS[:2] if str(body.get(k) or "").strip()})
         self.config_file().parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.config_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -362,16 +368,40 @@ class DocMixin:
         return {k: q for q in p["inserts"] if q["state"] == "ready" for k in range(q["from"], q["to"] + 1)}
 
     # --- фото й відео
+    def library(self, p, brain):
+        """Одна бібліотека Wikimedia на весь фільм замість сотень окремих запитів. None, якщо сайт зовсім не відповів."""
+        self.offered = {}
+        f = self.dir(p["id"]) / "library.json"
+        if f.exists():
+            lib = json.loads(f.read_text(encoding="utf-8"))
+        else:
+            self.stage("Claude складає список фото для фільму")
+            lib = {"queries": [q.strip()[:80] for q in brain.shelf(p["title"], [s.get("show", "")[:120] for s in p["shots"]]) if q.strip()][:24], "items": {}}
+            for s in p["shots"]:  # раніше тут стояли випадкові найближчі фото
+                if s.pop("weak", None):
+                    s.pop("media", None)
+
+        def save():
+            f.write_text(json.dumps(lib, ensure_ascii=False), encoding="utf-8")
+        save()
+        if lib.get("todo", True):
+            media.collect(lib, True, not p.get("footage"), bool(self.keys().get("by_sa")), self.log, self.cancelled.is_set, lambda a, b: self.stage("Збираю фото з Wikimedia", a, b), save)
+        return lib if lib["items"] else None
+
     def pictures(self, p):
         inside = self.inserted(p)
-        todo = [k for k, s in enumerate(p["shots"]) if "media" not in s and k not in inside]
-        brain, total = self.doc_brain(p["model"]), len(todo)
+        brain, open_ = self.doc_brain(p["model"]), lambda: [k for k, s in enumerate(p["shots"]) if "media" not in s and k not in inside]
+        if not open_() and not any(s.get("weak") for s in p["shots"]):
+            return
+        library = self.library(p, brain)
+        todo = open_()
+        total = len(todo)
         spare = {}
         for at in range(0, total, ROWS):
             batch = todo[at:at + ROWS]
             self.stage("Шукаю фото й відео", at, total)
             t = time.time()
-            self.find(p, batch, brain, spare)
+            self.find(p, batch, brain, spare, library)
             self.log(f"Кадри {at + 1}–{at + len(batch)} з {total}: знайдено {sum(bool(p['shots'][k].get('media')) and not p['shots'][k].get('weak') for k in batch)}, {time.time() - t:.0f} с.")
             self.save(p)
         left = [k for k in todo if "media" not in p["shots"][k]]
@@ -384,24 +414,24 @@ class DocMixin:
             p["waited"] = True
             for at in range(0, len(left), ROWS):
                 self.stage("Дошукую решту фото", at, len(left))
-                self.find(p, left[at:at + ROWS], brain, spare)
+                self.find(p, left[at:at + ROWS], brain, spare, library)
                 self.save(p)
         weak = sum(1 for s in p["shots"] if s.get("weak"))
         if weak:
             self.log(f"⚠️ Точного фото не знайшлося для кадрів: {weak}. Вони позначені, замініть їх вручну.")
 
-    def find(self, p, batch, brain, spare):
+    def find(self, p, batch, brain, spare, library=None):
         """Два кола пошуку; Claude дивиться на кандидатів і лишає тільки доречні."""
         keys, portrait = self.keys(), p["aspect"] == "9:16"
         used = {s["media"]["id"] for s in p["shots"] if s.get("media")}
         look, queries = list(batch), {k: p["shots"][k].get("queries", []) for k in batch}
         for turn in range(2):
             with ThreadPoolExecutor(4) as pool:
-                got = list(pool.map(lambda k: media.search(queries[k], p["shots"][k].get("video"), keys, self.log, self.cancelled.is_set, portrait, COLS, used, p.get("footage", False)), look))
+                got = list(pool.map(lambda k: media.search(queries[k], p["shots"][k].get("video"), keys, self.log, self.cancelled.is_set, portrait, COLS, used, p.get("footage", False), library, self.offered), look))
             self.stage("Claude обирає фото й відео", self.job["done"], self.job["total"])
             for k, items in zip(look, got):
                 p["shots"][k]["options"] = (items + p["shots"][k].get("options", []))[:COLS * 2]
-            rows = {r["row"]: r for r in self.look_at(p, dict(zip(look, got)), brain)}
+            rows = {r["row"]: r for r in self.look_at(p, dict(zip(look, got)), brain, turn > 0)}
             missing = []
             for k, items in zip(look, got):
                 s, r = p["shots"][k], rows.get(k) or {"best": [], "x": .5, "y": .45, "retry": []}
@@ -414,25 +444,30 @@ class DocMixin:
                         break
                 else:
                     missing.append(k)
-                    queries[k] = r["retry"][:2] or [s.get("show", "")[:60]]
+                    queries[k] = r["retry"][:3] or [s.get("show", "")[:60]]
             look = missing
             if not look:
                 return
         for k in look:
             s = p["shots"][k]
-            if media.busy() and not p.get("waited"):
+            if not library and media.busy() and not p.get("waited"):
                 continue  # повернемося, коли пошук оживе
             s["weak"] = True
             pool = [x for x in spare.get(s["ch"], []) if x["id"] not in used]
-            if pool and self.take(p, s, pool[0]):
-                used.add(pool[0]["id"])
+            if library:  # краще ще не показане фото з теми фільму, ніж повтор
+                pool += media.shelf(library, " ".join([p["title"], *s.get("queries", [])]), p.get("footage", False), used, self.offered)
+                if not p.get("footage"):
+                    pool += media.shelf(library, p["title"] + " " + " ".join(library["queries"]), True, used, self.offered)
+            it = next((x for x in pool[:3] if self.take(p, s, x)), None)
+            if it:
+                used.add(it["id"])
+                s["weak"] = True
                 continue
             near = next((p["shots"][j]["media"] for j in range(k - 1, -1, -1) if p["shots"][j].get("media")), None)
             s["media"] = dict(near) if near else None
 
-    def look_at(self, p, found, brain):
+    def look_at(self, p, found, brain, loose=False):
         """Збирає мініатюри в один аркуш: ряд на кожен кадр."""
-        import io
         from PIL import Image, ImageDraw, ImageOps
         found = {k: v for k, v in found.items() if v}
         if not found:
@@ -440,12 +475,17 @@ class DocMixin:
         w, h, top = 310, 200, 24
 
         def thumb(it):
+            f = small / (re.sub(r"[^\w-]", "", it["id"]) + ".jpg")
             try:
-                return ImageOps.contain(Image.open(io.BytesIO(media.http(it["thumb"], timeout=10, stopped=self.cancelled.is_set, patience=6))).convert("RGB"), (w - 6, h - 6))
+                if not f.exists():
+                    f.write_bytes(media.http(it["thumb"], timeout=15, stopped=self.cancelled.is_set, patience=25))
+                return ImageOps.contain(Image.open(f).convert("RGB"), (w - 6, h - 6))
             except Exception:
                 return None
         sheet = Image.new("RGB", (w * COLS, (h + top) * len(found)), "#202020")
         draw = ImageDraw.Draw(sheet)
+        small = self.dir(p["id"]) / "thumbs"
+        small.mkdir(exist_ok=True)
         rows = []
         with ThreadPoolExecutor(12) as pool:
             flat = list(pool.map(thumb, [it for items in found.values() for it in items]))
@@ -462,7 +502,13 @@ class DocMixin:
         f = self.dir(p["id"]) / "choose.jpg"
         sheet.save(f, quality=80)
         try:
-            return brain.choose(p["title"], rows, f)
+            out = brain.choose(p["title"], rows, f, loose)
+            blank = sum(t is None for ts in got.values() for t in ts)
+            if blank > len(rows):
+                self.log(f"⚠️ Не завантажилося мініатюр: {blank}.")
+            for r in out:  # чого Claude не бачив, того не беремо
+                r["best"] = [i for i in r["best"] if 0 <= i < len(got.get(r["row"], [])) and got[r["row"]][i]]
+            return out
         finally:
             f.unlink(missing_ok=True)
 
@@ -480,7 +526,7 @@ class DocMixin:
                     from studio import ffmpeg
                     ffmpeg("-ss", it["start"], "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp)
                 else:
-                    tmp.write_bytes(media.http(url, timeout=60, stopped=self.cancelled.is_set, patience=40))
+                    tmp.write_bytes(media.http(url, timeout=60, stopped=self.cancelled.is_set, patience=75))
                 length = self.prepare(tmp, f)
             else:
                 length = it.get("duration", 0)
@@ -626,12 +672,13 @@ class DocMixin:
                 p["moving"], p["moved"] = plan, 0
                 self.save(p)
             todo = [k for k in photos if str(k) in p["moving"]]  # після зупинки продовжуємо з того самого місця
+            library = self.library(p, brain)
             for at in range(0, len(todo), ROWS):
                 self.stage("Шукаю відео замість фото", at, len(todo))
                 batch, used = todo[at:at + ROWS], {s["media"]["id"] for s in shots if s.get("media")}
                 want = {k: p["moving"][str(k)] for k in batch}
                 with ThreadPoolExecutor(4) as pool:
-                    got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True), batch)))
+                    got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True, library, self.offered), batch)))
                 seen = {**p, "shots": [{**s, **want.get(k, {})} for k, s in enumerate(shots)]}
                 rows = {r["row"]: r for r in self.look_at(seen, got, brain)}
                 for k in batch:
@@ -668,7 +715,7 @@ class DocMixin:
                 q = str(body.get("query") or "").strip()[:120]
                 if not q:
                     raise VideoError("Напишіть, що шукати.")
-                s["options"] = media.search([q], bool(body.get("video")), self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12, (), p.get("footage", False) and bool(body.get("video")))
+                s["options"] = media.search([q], bool(body.get("video")), self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12, (), p.get("footage", False) and bool(body.get("video")), None, None, 60)
                 if not s["options"]:
                     raise VideoError("Нічого не знайдено. Спробуйте інші слова англійською.")
             elif act == "upload":

@@ -147,6 +147,8 @@ class Documentary(App):
         self.assertEqual(len(ids), len(set(ids)), "фото не повторюються")
         self.assertFalse(any(i.endswith("3") for i in ids), "CC BY-SA відкинуто")
         self.assertTrue(any(not x["media"]["photo"] for x in p["shots"] if x["media"]))
+        api = sum(c.startswith("/w/api.php") for c in fakes.Media.calls)
+        self.assertLess(api, 9, "Wikimedia питаємо раз на весь фільм, а не для кожного кадру")
         about = (d / "description.txt").read_text()
         for part in ("00:00 Part 1", "US Navy (Public domain)", "https://navy.mil/x"):
             self.assertIn(part, about)
@@ -184,7 +186,7 @@ class Documentary(App):
         changed = [i for i in photos if not p["shots"][i]["media"]["photo"]]
         self.assertTrue(changed and p["dirty"], j["log"])
         ids = [x["media"]["id"] for x in p["shots"] if x["media"]]
-        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(all(ids.count(p["shots"][i]["media"]["id"]) == 1 for i in changed), "нові відео не повторюються")
         self.assertIn(before[changed[0]]["media"]["id"], [o["id"] for o in p["shots"][changed[0]]["options"]], "фото можна повернути")
         self.call("/api/resume", {"id": pid})
         self.assertEqual(self.wait()["error"], "")
@@ -307,6 +309,31 @@ class Kit(unittest.TestCase):
             self.assertEqual([k for a, b in cuts for k in range(a, b + 1)], list(range(n)))
             self.assertTrue(all(sum(s["length"] for s in shots[a:b + 1]) <= 60 for a, b in cuts))
             self.assertTrue(len(cuts) == 1 or min(sum(s["length"] for s in shots[a:b + 1]) for a, b in cuts) > 8, cuts)
+
+    def test_contact(self):
+        """Контакт бачить лише Wikimedia; сміття в заголовок не потрапляє."""
+        import media
+        seen, old = [], media.urllib.request.urlopen
+
+        class Page:
+            __enter__ = lambda s: s
+            __exit__ = lambda s, *a: None
+            read = lambda s: b""
+
+        def urlopen(r, timeout):
+            seen.append(r.get_header("User-agent"))
+            return Page()
+        media.urllib.request.urlopen = urlopen
+        try:
+            self.assertEqual(media.set_contact("x)\r\nEvil: 1"), "")
+            media.set_contact("https://www.youtube.com/@Channel1")
+            media.http(media.COMMONS + "/f/1.jpg")
+            media.http("https://pixabay.com/api/")
+            self.assertIn("@Channel1", seen[0])
+            self.assertNotIn("Channel1", seen[1])
+        finally:
+            media.urllib.request.urlopen = old
+            media.set_contact("")
 
     def test_slow_source(self):
         """Одне джерело, що гальмує, не зупиняє пошук: його пропускаємо, решта працює."""
