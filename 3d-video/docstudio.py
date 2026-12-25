@@ -192,7 +192,7 @@ class DocMixin:
              "voice_style": (body.get("voice_style") or "").strip()[:300], "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
-             "share": {"third": .35, "half": .5, "all": 1}.get(body.get("insert3d"), 0), "inserts": [],
+             "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "all": 1}.get(body.get("insert3d"), 0), "inserts": [],
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
         if body.get("insert3d") == "one" and not 0 <= p["mechanism"] < len(chapters):
             p["mechanism"] = min(1, len(chapters) - 1)
@@ -296,11 +296,11 @@ class DocMixin:
             c, idx = p["chapters"][i], [k for k, s in enumerate(p["shots"]) if s["ch"] == i]
             lengths = [p["shots"][k]["length"] for k in idx]
             want = 25 if i == p["mechanism"] else max(12, sum(lengths) * p["share"]) if p.get("share") else 0
-            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want)
+            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want, p.get("footage", False))
             plan = out["shots"] + [{"show": p["shots"][k]["text"], "video": False, "queries": [], "graphic": None} for k in idx[len(out["shots"]):]]
             with self.lock:
                 for k, x in zip(idx, plan):
-                    p["shots"][k].update(show=x["show"][:400], video=x["video"], queries=[q[:120] for q in x["queries"]][:3], graphic=self.clean_graphic(x["graphic"]))
+                    p["shots"][k].update(show=x["show"][:400], video=x["video"] or p.get("footage", False), queries=[q[:120] for q in x["queries"]][:3], graphic=self.clean_graphic(x["graphic"]))
                 for n, (a, b) in enumerate(pick_runs(out["models"], lengths, want)[:1 if i == p["mechanism"] else None] if want else []):
                     p["inserts"].append({"id": f"{p['id']}-{i:02}{n}", "from": idx[a], "to": idx[b], "state": "todo"})
                 p["inserts"].sort(key=lambda q: q["from"])
@@ -397,7 +397,7 @@ class DocMixin:
         look, queries = list(batch), {k: p["shots"][k].get("queries", []) for k in batch}
         for turn in range(2):
             with ThreadPoolExecutor(4) as pool:
-                got = list(pool.map(lambda k: media.search(queries[k], p["shots"][k].get("video"), keys, self.log, self.cancelled.is_set, portrait, COLS, used), look))
+                got = list(pool.map(lambda k: media.search(queries[k], p["shots"][k].get("video"), keys, self.log, self.cancelled.is_set, portrait, COLS, used, p.get("footage", False)), look))
             self.stage("Claude обирає фото й відео", self.job["done"], self.job["total"])
             for k, items in zip(look, got):
                 p["shots"][k]["options"] = (items + p["shots"][k].get("options", []))[:COLS * 2]
@@ -622,7 +622,7 @@ class DocMixin:
                 q = str(body.get("query") or "").strip()[:120]
                 if not q:
                     raise VideoError("Напишіть, що шукати.")
-                s["options"] = media.search([q], bool(body.get("video")), self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12)
+                s["options"] = media.search([q], bool(body.get("video")), self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12, (), p.get("footage", False) and bool(body.get("video")))
                 if not s["options"]:
                     raise VideoError("Нічого не знайдено. Спробуйте інші слова англійською.")
             elif act == "upload":

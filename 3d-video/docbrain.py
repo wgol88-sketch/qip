@@ -120,7 +120,7 @@ Verified facts for this chapter, the only ones you may state as fact:
                 "mechanism": o["mechanism"], "words": count, "seconds": round(count / pace(lang))}
 
     # ---------- кадри ----------
-    def plan_shots(self, title, chapter, shots, language, look, seconds3d=0):
+    def plan_shots(self, title, chapter, shots, language, look, seconds3d=0, footage=False):
         lines = "\n".join(f"{i} ({s['length']:.1f}s): {s['text']}" for i, s in enumerate(shots))
         out = self.ask("You are the picture editor of a documentary channel. You illustrate narration with real archive photographs, footage and clean information graphics.", f"""Documentary: "{title}". Chapter: "{chapter}". The narration is cut into {len(shots)} shots:
 {lines}
@@ -128,8 +128,9 @@ Verified facts for this chapter, the only ones you may state as fact:
 
 For every shot, in order:
 - `show`: the one real picture that shows what is being said, in English, concrete: who or what, where, doing what, which era.
-- `video`: true when movement matters and such footage is likely to exist; false for a photograph.
+{"- `video`: always true. The whole film is made of moving footage, so `show` is something that moves and that somebody has filmed: ships under way, harbours, cranes, welding, machines, waves, crowds, control rooms. When the exact thing was hardly ever filmed, choose honest footage of the same kind of place, work or machine." if footage else "- `video`: true when movement matters and such footage is likely to exist; false for a photograph."}
 - `queries`: 2-3 English search queries for Wikimedia Commons and stock sites, from specific to general, 2-5 words each. Use proper names of the ship, person, machine or place when the shot is about it. Queries must differ between shots.
+{"One of the queries is always a simple 2-word one that stock footage and old newsreels are sure to have, and it differs between neighbouring shots." if footage else ""}
 - `graphic`: information drawn over the picture. Use "none" for about two shots out of three. On-screen text in {language}. Take numbers and names only from the narration.
   place: a name in the corner (title = place, person or object, items[0].sub = short detail). stat: one big number (items[0].value, unit, title = what it is).
   timeline: a scale from start to end (hours of a day 0-24, or years) with items at their value. chips: 2-7 coloured categories in a row (text, sub, color).

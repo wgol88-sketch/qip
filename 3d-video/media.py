@@ -188,7 +188,7 @@ def archive(query, video, get, stopped=lambda: False, **_):
 
 
 def pexels(query, video, get, key, portrait=False):
-    q = _q(query=query, per_page=8, orientation="portrait" if portrait else "landscape")
+    q = _q(query=query, per_page=40, orientation="portrait" if portrait else "landscape")
     d = json.loads(get(f"{PEXELS}/{'videos' if video else 'v1'}/search?{q}", {"Authorization": key}))
     if video:
         return [{"id": f"pexels-{v['id']}", "photo": False, "thumb": v.get("image"), "duration": v.get("duration", 0), "page": v.get("url", ""), "name": "",
@@ -200,7 +200,7 @@ def pexels(query, video, get, key, portrait=False):
 
 
 def pixabay(query, video, get, key, portrait=False):
-    q = _q(key=key, q=query[:100], per_page=8, safesearch="true", **({} if video else {"image_type": "photo", "orientation": "vertical" if portrait else "horizontal"}))
+    q = _q(key=key, q=query[:100], per_page=40, safesearch="true", **({} if video else {"image_type": "photo", "orientation": "vertical" if portrait else "horizontal"}))
     hits = json.loads(get(f"{PIXABAY}/api/{'videos/' if video else ''}?{q}")).get("hits", [])
     out = []
     for v in hits:
@@ -221,13 +221,13 @@ def pick_file(files, w, h):
     return min(enough, key=lambda f: f[0] * f[1]) if enough else max(files, key=lambda f: f[0] * f[1])
 
 
-def search(queries, video, keys, log, stopped, portrait=False, most=8, used=()):
+def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), only=False):
     """Кандидати з усіх джерел упереміш, без повторів."""
     get = lambda url, headers=None: http(url, headers, 15, stopped, 8)
     sources = [(commons, None), (archive, None)] + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
     found, seen, answered = [], set(used), 0
     for q in queries:
-        for kind in ([True, False] if video else [False, True]):
+        for kind in ([True] if only else [True, False] if video else [False, True]):
             if len(found) >= most:
                 break
             lists = []

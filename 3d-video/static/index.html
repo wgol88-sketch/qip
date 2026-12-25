@@ -73,7 +73,7 @@
     <div class="row"><div><label class="t" for="lang">Мова відео</label><select id="lang"></select></div>
       <div><label class="t" for="aspect">Кадр</label><select id="aspect"></select></div></div>
     <div><label class="t" for="notes">Побажання до сценарію (необов'язково)</label><input type="text" id="notes" placeholder="Почати з аварії, без жартів"></div>
-    <div id="insertBox"><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
+<div id="insertBox"><label class="t" for="visuals">Кадри з архівів</label><select id="visuals"><option value="">Фото й відео</option><option value="video">Лише відео</option></select><div style="height:12px"></div><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
     <label class="check"><input type="checkbox" id="auto"> Одразу зробити відео, без мого перегляду</label>
     <button class="btn" id="write">Написати сценарій</button>
   </div>
@@ -219,7 +219,7 @@ function renderDoc() {
 }
 function showShot(i, fresh) {
   shotAt = i; const s = project.shots[i]; $("shTitle").textContent = `Кадр ${i + 1}`; $("shText").textContent = s.text; $("shSource").textContent = s.media ? `Зараз: ${s.media.source}${s.media.author ? ", " + s.media.author : ""}` : "Зараз без фото";
-  if (fresh) { $("shQ").value = s.query || ""; $("shV").checked = false; $("shF").value = ""; $("shMsg").textContent = ""; }
+  if (fresh) { $("shQ").value = s.query || ""; $("shV").checked = !!s.media && !s.media.photo; $("shF").value = ""; $("shMsg").textContent = ""; }
   $("shNo").hidden = !s.graphic; $("mShot").style.setProperty("--ar", project.aspect.replace(":", "/"));
   $("shOpts").innerHTML = s.options.map(o => `<button class="opt ${s.media?.id === o.id ? "on" : ""}" data-opt="${esc(o.id)}" title="${esc(o.name)}"><img class="pic" src="${esc(o.thumb)}" alt="${esc(o.name)}" referrerpolicy="no-referrer"><span>${o.photo ? "Фото" : "Відео"} · ${esc(o.source)}</span></button>`).join("");
   $("shOpts").querySelectorAll("[data-opt]").forEach(b => b.onclick = () => editShot({ action:"pick", option:b.dataset.opt })); $("mShot").classList.add("on");
@@ -291,7 +291,7 @@ $("go").onclick = async () => {
   if (!await ready()) return;
   run(async () => {
     const m = $("music").files[0];
-    const { id } = await api("create", { mode, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, look:$("look").value, model:$("model").value,
+    const { id } = await api("create", { mode, visuals:$("visuals").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, look:$("look").value, model:$("model").value,
       captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "" });
     await open(id);
   });

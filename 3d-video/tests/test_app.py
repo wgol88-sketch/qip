@@ -199,10 +199,11 @@ class ManyScenes(App):
 
     def test_half_in_3d(self):
         text = "\n\n".join(f"# Part {i}\nDOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them." for i in (1, 2))
-        pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "Doc", "lang": "en", "voice": "preset:Ryan", "insert3d": "half", "aspect": "16:9"})["id"]
+        pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "Doc", "lang": "en", "voice": "preset:Ryan", "visuals": "video", "insert3d": "half", "aspect": "16:9"})["id"]
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
         p, d = self.call("/api/project?id=" + pid), self.tmp / "video" / "projects"
+        self.assertFalse(any(x["media"]["photo"] for x in p["shots"] if x["media"]), "лише відео")
         scenes = sorted({x["insert"] for x in p["shots"] if x["insert"]})
         self.assertEqual([bool(x["insert"]) for x in p["shots"]], [False, True, True] * 2, "назва розділу лишається на фото")
         self.assertEqual(len(scenes), 2)
