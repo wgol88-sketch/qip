@@ -96,6 +96,8 @@ def srt_time(t):
 
 
 class Studio(DocMixin):
+    prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
+
     def __init__(self):
         self.job = {"running": False, "project": None, "stage": "", "done": 0, "total": 0, "log": [], "error": ""}
         self.lock = threading.RLock()
@@ -170,7 +172,7 @@ class Studio(DocMixin):
     def stage(self, text, done=0, total=0):
         if self.cancelled.is_set():
             raise VideoError("Зупинено.")
-        self.job.update(stage=text, done=done, total=total)
+        self.job.update(stage=self.prefix + text if text else text, done=done, total=total)
 
     def start(self, project, fn, *args):
         with self.lock:
@@ -300,7 +302,7 @@ class Studio(DocMixin):
         for i, g in enumerate(groups):
             end = groups[i + 1][0]["s"] if i + 1 < len(groups) else p["duration"]
             caps.append({"s": g[0]["s"], "e": min(end, g[-1]["e"] + 0.5), "words": g})
-        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps, "insert": bool(p.get("parent"))}
+        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps, "insert": bool(p.get("parent")) and not p.get("final")}
 
     # --- 3D-сцена
     def renderer(self, *args):

@@ -134,7 +134,7 @@ class Documentary(App):
         self.assertEqual(s["script"].count("# Part"), 3)
         self.assertEqual([x["title"] for x in s["sources"]], ["Navy"])
 
-        pid = self.call("/api/create", {**s, "text": s["script"], "title": "Doc", "voice": "preset:Ryan", "captions": True, "insert3d": True, "aspect": "16:9"})["id"]
+        pid = self.call("/api/create", {**s, "text": s["script"], "title": "Doc", "voice": "preset:Ryan", "captions": True, "insert3d": "one", "aspect": "16:9"})["id"]
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
         d, p = self.tmp / "video" / "projects" / pid, self.call("/api/project?id=" + pid)
@@ -142,7 +142,7 @@ class Documentary(App):
         for stream in ("v", "a"):
             n = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "stream=duration", "-of", "csv=p=0", str(d / "video.mp4")], capture_output=True, text=True).stdout
             self.assertAlmostEqual(float(n.strip(",\n")), p["duration"], delta=.1)
-        self.assertEqual(sum(bool(x["insert"]) for x in p["shots"]), 3)
+        self.assertEqual(sum(bool(x["insert"]) for x in p["shots"]), 2)
         ids = [x["media"]["id"] for x in p["shots"] if x["media"]]
         self.assertEqual(len(ids), len(set(ids)), "фото не повторюються")
         self.assertFalse(any(i.endswith("3") for i in ids), "CC BY-SA відкинуто")
@@ -167,6 +167,43 @@ class Documentary(App):
         self.assertEqual(len(set(after.items()) - set(before.items())), 1)
         self.call("/api/keys", {"pexels_key": "secret"})
         self.assertEqual((self.call("/api/info")["keys"], oct((self.tmp / "video" / "config.json").stat().st_mode)[-3:]), (["pexels_key"], "600"))
+
+
+class AllIn3D(App):
+    PORT = 8769
+
+    def test_no_photos(self):
+        self.call("/api/script", {"mode": "doc", "topic": "Ship", "lang": "en", "format": "day", "seconds": 300, "insert3d": "all"})
+        s = self.wait()["result"]
+        self.assertEqual(s["script"].count("# Part"), 2, "глави приблизно по 3 хвилини")
+        pid = self.call("/api/create", {**s, "text": s["script"], "mode": "doc", "voice": "preset:Ryan", "insert3d": "all", "aspect": "16:9"})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p, d = self.call("/api/project?id=" + pid), self.tmp / "video" / "projects"
+        self.assertTrue(all(x["insert"] and not x["media"] for x in p["shots"]))
+        self.assertEqual(fakes.Media.calls, [], "жодного запиту до сайтів із фото")
+        scenes = sorted({x["insert"] for x in p["shots"]})
+        self.assertIn("«Part 2»", json.loads((d / scenes[1] / "project.json").read_text())["notes"])
+        self.assertEqual(self.probe(d / pid / "video.mp4", "stream=codec_name,width,height")[:2], ["h264,1920,1080", "aac"])
+
+
+class ManyScenes(App):
+    PORT = 8768
+
+    def test_half_in_3d(self):
+        text = "\n\n".join(f"# Part {i}\nDOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them." for i in (1, 2))
+        pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "Doc", "lang": "en", "voice": "preset:Ryan", "insert3d": "half", "aspect": "16:9"})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p, d = self.call("/api/project?id=" + pid), self.tmp / "video" / "projects"
+        scenes = sorted({x["insert"] for x in p["shots"] if x["insert"]})
+        self.assertEqual([bool(x["insert"]) for x in p["shots"]], [False, True, True] * 2, "назва розділу лишається на фото")
+        self.assertEqual(len(scenes), 2)
+        self.assertNotIn("export default", (d / scenes[0] / "project.json").read_text())
+        self.assertIn("export default", (d / scenes[1] / "project.json").read_text(), "друга сцена бачить код першої")
+        self.assertFalse((d / scenes[0] / "frames").exists())
+        n = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(d / pid / "video.mp4")], capture_output=True, text=True).stdout
+        self.assertAlmostEqual(int(n.strip(",\n")) / 30, p["duration"], delta=.1)
 
 
 class Kit(unittest.TestCase):
@@ -216,6 +253,23 @@ class Kit(unittest.TestCase):
         from studio import split_sentences
         self.assertEqual(split_sentences("Am 7. Dezember 1941 sank sie. Das Schiff wog ca. 32.600 Tonnen, z. B. mehr als andere. Der 2. Weltkrieg begann. Es waren nur 12. Dann kam Dr. Müller. Wilhelm II. war dort."),
                          ["Am 7. Dezember 1941 sank sie.", "Das Schiff wog ca. 32.600 Tonnen, z. B. mehr als andere.", "Der 2. Weltkrieg begann.", "Es waren nur 12.", "Dann kam Dr. Müller.", "Wilhelm II. war dort."])
+
+    def test_cut_scenes(self):
+        from docstudio import cut_scenes
+        for n in range(1, 60):
+            shots = [{"length": 3 + k % 5, "text": "x." if k % 3 else "x,"} for k in range(n)]
+            cuts = cut_scenes(shots)
+            self.assertEqual([k for a, b in cuts for k in range(a, b + 1)], list(range(n)))
+            self.assertTrue(all(sum(s["length"] for s in shots[a:b + 1]) <= 60 for a, b in cuts))
+            self.assertTrue(len(cuts) == 1 or min(sum(s["length"] for s in shots[a:b + 1]) for a, b in cuts) > 8, cuts)
+
+    def test_pick_runs(self):
+        from docstudio import pick_runs
+        run = lambda a, b: {"from": a, "to": b}
+        self.assertEqual(pick_runs([run(0, 5)], [5] * 10, 25), [(1, 5)])
+        self.assertEqual(pick_runs([run(4, 30), run(2, 6)], [4] * 20, 100), [(2, 6)], "накладання відкидаються")
+        self.assertEqual(pick_runs([run(1, 39)], [5] * 40, 100), [(1, 12)], "сцена не довша за хвилину")
+        self.assertEqual(pick_runs([run(1, 5), run(8, 12)], [5] * 20, 25), [(1, 5)])
 
     def test_chapters(self):
         from docstudio import parse_chapters, split_shots

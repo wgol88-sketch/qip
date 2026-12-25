@@ -62,6 +62,10 @@ def launch(p):
     raise RuntimeError(f"Не вдалося запустити браузер для рендера. Встановіть Google Chrome. ({str(last)[:200]})")
 
 
+# однакові налаштування для всіх відрізків, інакше їх не склеїти без перекодування
+ENCODE = ["-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "15360", "-f", "mp4"]
+
+
 class Page:
     """Сторінка в прихованому браузері, відрізана від інтернету."""
 
@@ -164,7 +168,6 @@ def doc(folder, worker, workers):
     folder = Path(folder)
     job = json.loads((folder / "doc.json").read_text(encoding="utf-8"))
     w, h, page = job["width"], job["height"], None
-    enc = ["-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "15360", "-f", "mp4"]
     run = lambda *a: subprocess.run([job["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y", *map(str, a)], check=True, capture_output=True)
     for s in job["shots"][worker::workers]:
         if (folder / "segs" / s["out"]).exists():
@@ -173,10 +176,6 @@ def doc(folder, worker, workers):
         part = final.with_suffix(".part")
         grab, src = None, folder / "media" / s["file"] if s.get("file") else None
         try:
-            if s.get("inserted"):  # готові кадри 3D-сцени
-                run("-framerate", FPS, "-i", folder.parent / s["inserted"] / "frames" / "%05d.jpg", "-frames:v", n, *enc, part)
-                os.replace(part, final)
-                continue
             if s["video"]:
                 length, need = s.get("duration") or 0, n / FPS
                 slow = min(1.6, max(1, need / length)) if length else 1
@@ -184,7 +183,7 @@ def doc(folder, worker, workers):
                 look = f"setpts={slow:.3f}*PTS,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={FPS},setsar=1,format=yuv420p"
                 source = ["-stream_loop", 3, "-ss", f"{at:.2f}", "-i", src]
                 if not (s.get("graphic") or s.get("chapter") or s.get("captions") or s.get("fade")):
-                    run(*source, "-vf", look, "-frames:v", n, *enc, part)
+                    run(*source, "-vf", look, "-frames:v", n, *ENCODE, part)
                     os.replace(part, final)
                     continue
                 grab = folder / "segs" / f"tmp-{worker}"
@@ -200,7 +199,7 @@ def doc(folder, worker, workers):
             url = lambda k: f"/segs/{grab.name}/{got[min(k, len(got) - 1)].name}"
             page.page.evaluate("s => window.load(s)", {**s, "fps": FPS, "src": url(0) if grab else f"/media/{s['file']}" if src else None})
             pipe = subprocess.Popen([job["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(FPS), "-i", "-",
-                                     *enc, str(part)], stdin=subprocess.PIPE)
+                                     *ENCODE, str(part)], stdin=subprocess.PIPE)
             for k in range(0, n, 15):
                 for data in page.page.evaluate("async jobs => { const r = []; for (const [n, u] of jobs) r.push(await window.frame(n, u)); return r; }",
                                                [[f, url(f) if grab else None] for f in range(k, min(n, k + 15))]):

@@ -84,7 +84,7 @@ elif "The narration is cut into" in text:
     n = int(re.search(r"cut into (\d+) shots", text).group(1)); a = count("plan")
     day = [I("Reveille", 6), I("Taps", 22)]
     gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
-    out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3]} for i in range(n)], "model": {"from": 0, "to": 2} if "one 3D cutaway" in text else {"from": -1, "to": -1}}
+    out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3]} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
 elif "Each row of the image" in text:
     assert arg("--model") == "sonnet" and images
     rows = [int(x) for x in re.findall(r"Row (\d+):", text)]; k = count("choose")
@@ -102,7 +102,10 @@ elif text.startswith("Compare"):
     out = {"claims": [{"claim": "Everybody clapped", "problem": "Немає в джерелах", "fixed": "The platform stayed exactly where it was, high above the crowd."}], "fixed": "In today's world, lifts hold you up. It was shown in 1854. The platform stayed exactly where it was, high above the crowd."}
 elif "Answer with one ```js" in text:
     count("build")
-    out = "Here:\n```js\n" + Path(os.environ["FAKE_SCENE"]).read_text() + "```"
+    code = Path(os.environ["FAKE_SCENE"]).read_text()
+    if "insert in a photographic documentary" in text:  # уривок має два кадри, а не три
+        code = re.sub(r",\s*\{ view: \{ on: \['spring'\].*", " ] };\n}\n", code, flags=re.S)
+    out = "Here:\n```js\n" + code + "```"
 elif "fails with this error" in text:
     assert "parts.nope" in text and not images, text[-400:]
     out = {"notes": [], "good": False, "edits": [{"old": "on: ['nope']", "new": "on: ['car']"}]}

@@ -12,6 +12,8 @@ from pathlib import Path
 import media
 from brain import BrainError
 from docbrain import DocBrain
+from render import ENCODE
+from render import ENCODE
 from sound import write_bed  # noqa: F401  (потрібен студії)
 from tts_worker import RATE, read_wav, write_wav
 
@@ -50,11 +52,51 @@ def parse_chapters(text, split):
         for s in c["sentences"]:
             part.append(s)
             n += len(s.split())
-            if n >= 420:
+            if n >= 700:
                 out.append({"title": c["title"] if first else "", "sentences": part})
                 part, n, first = [], 0, False
         if part:
             out.append({"title": c["title"] if first else "", "sentences": part})
+    return out
+
+
+def pick_runs(runs, lengths, want, longest=60):
+    """Відрізки для 3D без накладань. Перший кадр розділу лишається для його назви, довгі сцени обрізаються."""
+    out, busy, total = [], set(), 0
+    for r in sorted(runs, key=lambda r: r["from"]):
+        a, b, size = max(1, r["from"]), min(r["to"], len(lengths) - 1), 0
+        run = []
+        for k in range(a, b + 1):
+            if k in busy or size + lengths[k] > longest or total + size >= want:
+                break
+            run.append(k)
+            size += lengths[k]
+        if len(run) >= 2 and size >= 4:
+            out.append((run[0], run[-1]))
+            busy.update(run)
+            total += size
+    return out
+
+
+def cut_scenes(shots, longest=60):
+    """Ділить розділ на рівні сцени до хвилини, бажано на кінцях речень."""
+    total, out, start = sum(s["length"] for s in shots), [], 0
+    n = max(1, -(-total // 52))
+    while start < len(shots):
+        size, best, goal = 0, None, total / n
+        left = sum(s["length"] for s in shots[start:])
+        if left <= min(longest, goal * 1.35):  # решта вміщається в одну сцену
+            out.append((start, len(shots) - 1))
+            break
+        for k in range(start, len(shots)):
+            size += shots[k]["length"]
+            if size > longest and k > start:
+                break
+            cost = abs(size - goal) + (0 if re.search(r"[.!?…][\"»”“')]*$", shots[k]["text"]) else 8)
+            if best is None or cost <= best[0]:
+                best = (cost, k)
+        out.append((start, best[1]))
+        start = best[1] + 1
     return out
 
 
@@ -97,7 +139,7 @@ class DocMixin:
     def write_long(self, body):
         from studio import LANGS, VIDEO_DIR
         VIDEO_DIR.mkdir(parents=True, exist_ok=True)
-        want = [body["topic"].strip()[:500], body["lang"], body["seconds"], body.get("format"), (body.get("notes") or "").strip()[:1000]]
+        want = [body["topic"].strip()[:500], body["lang"], body["seconds"], body.get("format"), (body.get("notes") or "").strip()[:1000], body.get("insert3d") == "all"]
         f = VIDEO_DIR / "draft_doc.json"
         try:
             draft = json.loads(f.read_text(encoding="utf-8"))
@@ -111,7 +153,7 @@ class DocMixin:
                 tmp = f.with_suffix(".tmp")
                 tmp.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(f)
-        s = self.doc_brain(body.get("model")).write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save)
+        s = self.doc_brain(body.get("model")).write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save, want[5])
         (VIDEO_DIR / "last_script.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
         f.unlink(missing_ok=True)
         return s
@@ -131,9 +173,10 @@ class DocMixin:
              "text": text, "lang": lang, "aspect": body.get("aspect") if body.get("aspect") in SIZES else "16:9", "voice": self.voice(body.get("voice")),
              "voice_style": (body.get("voice_style") or "").strip()[:300], "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
-             "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") else -1, "inserts": [],
+             "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
+             "share": {"third": .35, "half": .5, "all": 1}.get(body.get("insert3d"), 0), "inserts": [],
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
-        if body.get("insert3d") and not 0 <= p["mechanism"] < len(chapters):
+        if body.get("insert3d") == "one" and not 0 <= p["mechanism"] < len(chapters):
             p["mechanism"] = min(1, len(chapters) - 1)
         (self.dir(p["id"]) / "media").mkdir(parents=True, exist_ok=True)
         src = VIDEO_DIR / "tmp" / Path(body["music"]).name if body.get("music") else None
@@ -149,9 +192,16 @@ class DocMixin:
             self.narrate_doc(p)
         if any("planned" not in c for c in p["chapters"]):
             self.plan_doc(p)
-        for q in p["inserts"]:
+        if any(q["state"] == "todo" for q in p["inserts"]):
+            size = sum(p["shots"][k]["length"] for q in p["inserts"] for k in range(q["from"], q["to"] + 1))
+            self.log(f"3D-сцен: {len(p['inserts'])}, разом {int(size // 60)} хв {int(size % 60)} с.")
+        for n, q in enumerate(p["inserts"]):
             if q["state"] == "todo":
-                self.build_insert(p, q)
+                self.prefix = f"3D-сцена {n + 1} з {len(p['inserts'])}. " if len(p["inserts"]) > 1 else ""
+                try:
+                    self.build_insert(p, q)
+                finally:
+                    self.prefix = ""
         self.pictures(p)
         return self.montage(p)
 
@@ -187,7 +237,7 @@ class DocMixin:
                 w["s"], w["e"] = round(w["s"] + t, 3), round(w["e"] + t, 3)
             k = 0
             for s in c["sentences"]:
-                for n in split_shots(s):
+                for n in split_shots(s, 20 if p.get("share") == 1 else 13):
                     shots.append({"ch": i, "text": " ".join(w["w"] for w in c["words"][k:k + n]), "start": c["words"][k]["s"] if k else c["start"]})
                     k += n
             t += len(audio) / RATE
@@ -210,6 +260,13 @@ class DocMixin:
     # --- план кадрів
     def plan_doc(self, p):
         from studio import LANGS
+        if p.get("share") == 1:  # усе в 3D: фото не шукаються, розділ ділиться на сцени без Claude
+            for i, c in enumerate(p["chapters"]):
+                idx = [k for k, s in enumerate(p["shots"]) if s["ch"] == i]
+                for n, (a, b) in enumerate(cut_scenes([p["shots"][k] for k in idx])):
+                    p["inserts"].append({"id": f"{p['id']}-{i:02}{n}", "from": idx[a], "to": idx[b], "state": "todo", "opens": c["title"] if not n and i else ""})
+                c["planned"] = True
+            return self.save(p)
         brain, total = self.doc_brain(p["model"]), len(p["chapters"])
         todo = [i for i, c in enumerate(p["chapters"]) if "planned" not in c]
         self.stage("Claude планує кадри", total - len(todo), total)
@@ -218,14 +275,16 @@ class DocMixin:
             if self.cancelled.is_set():
                 return
             c, idx = p["chapters"][i], [k for k, s in enumerate(p["shots"]) if s["ch"] == i]
-            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], i == p["mechanism"])
+            lengths = [p["shots"][k]["length"] for k in idx]
+            want = 25 if i == p["mechanism"] else max(12, sum(lengths) * p["share"]) if p.get("share") else 0
+            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want)
             plan = out["shots"] + [{"show": p["shots"][k]["text"], "video": False, "queries": [], "graphic": None} for k in idx[len(out["shots"]):]]
             with self.lock:
                 for k, x in zip(idx, plan):
                     p["shots"][k].update(show=x["show"][:400], video=x["video"], queries=[q[:120] for q in x["queries"]][:3], graphic=self.clean_graphic(x["graphic"]))
-                a, b = out["model"]["from"], out["model"]["to"]
-                if i == p["mechanism"] and 0 <= a <= b < len(idx):
-                    p["inserts"].append({"id": f"{p['id']}-{i:02}", "from": idx[a], "to": idx[min(b, a + 5)], "state": "todo"})
+                for n, (a, b) in enumerate(pick_runs(out["models"], lengths, want)[:1 if i == p["mechanism"] else None] if want else []):
+                    p["inserts"].append({"id": f"{p['id']}-{i:02}{n}", "from": idx[a], "to": idx[b], "state": "todo"})
+                p["inserts"].sort(key=lambda q: q["from"])
                 c["planned"] = True
                 self.save(p)
             self.stage("Claude планує кадри", sum("planned" in c for c in p["chapters"]), total)
@@ -250,15 +309,24 @@ class DocMixin:
         end = shots[-1]["start"] + shots[-1]["length"]
         words = [{**w, "s": w["s"] - t0, "e": w["e"] - t0} for c in p["chapters"] for w in c["words"] if t0 - .01 <= w["s"] < end - .01]
         sub = {"id": q["id"], "parent": p["id"], "created": time.time(), "title": p["title"], "lang": p["lang"], "aspect": p["aspect"], "model": p["model"], "captions": p["captions"],
-               "notes": f"This animation is an insert in a photographic documentary about: {p['title']}. {p['notes']}", "facts": p["facts"][:20000], "duration": round(end - t0, 3), "words": words,
+               "notes": (f"This is one of {len(p['inserts'])} consecutive scenes of a long 3D film about: {p['title']}. " if p.get("share") == 1 else f"This animation is an insert in a photographic documentary about: {p['title']}. ") + p["notes"],
+               "final": q["to"] == len(p["shots"]) - 1, "facts": p["facts"][:20000], "duration": round(end - t0, 3), "words": words,
                "lines": [{"text": s["text"], "start": round(s["start"] - t0, 3), "length": s["length"]} for s in shots]}
         self.dir(sub["id"]).mkdir(parents=True, exist_ok=True)
+        if q.get("opens"):
+            sub["notes"] += f"\nshots[0] opens a new chapter: its on-screen title is «{q['opens']}»."
+        done = next((self.dir(x["id"]) / "scene.js" for x in reversed(p["inserts"]) if x["state"] == "ready"), None)
+        if done and done.exists():  # той самий корабель має виглядати однаково в усіх сценах
+            sub["notes"] += ("\nAnother scene of the same film is below. When the same object appears again, reuse its builder functions, proportions, colours and light, so viewers recognise it. "
+                             f"Build new sets, camera moves and events for these lines; do not repeat its shots.\n```js\n{done.read_text(encoding='utf-8')}```")
         try:
             self.scene(sub)
             q["state"] = "ready"
         except (BrainError, VideoError) as e:
             if self.cancelled.is_set() or "Ліміт" in str(e) or "Google Chrome" in str(e):
                 raise
+            if p.get("share") == 1:
+                raise VideoError(f"Ця 3D-сцена не вдалася. Натисніть «Продовжити», програма спробує ще раз: готові сцени збережено. {str(e)[:300]}")
             self.log(f"⚠️ 3D-вставка не вдалася, ставлю фото. {e}")
             q["state"] = "failed"
         self.save(p)
@@ -450,11 +518,13 @@ class DocMixin:
                 f.unlink()
         fresh = [j for j in jobs if j.get("inserted") and not (segs / j["out"]).exists()]
         for j in fresh:
-            self.frames(self.load(j["inserted"]))
+            frames, _ = self.frames(self.load(j["inserted"]))
+            part = segs / (j["out"] + ".part")
+            ffmpeg("-framerate", FPS, "-i", frames / "%05d.jpg", "-frames:v", j["frames"], *ENCODE, part)
+            part.replace(segs / j["out"])
+            shutil.rmtree(frames, ignore_errors=True)  # кадри однієї хвилини займають сотні мегабайтів
         (d / "doc.json").write_text(json.dumps({"width": w, "height": h, "ffmpeg": ffmpeg_exe(), "shots": jobs}, ensure_ascii=False), encoding="utf-8")
         self.workers("Монтую кадри", "doc", d, lambda: sum((segs / o).exists() for o in outs), len(outs))
-        for j in fresh:
-            shutil.rmtree(self.dir(j["inserted"]) / "frames", ignore_errors=True)
 
         self.stage("Звук і збірка")
         (d / "list.txt").write_text("".join(f"file segs/{j['out']}\n" for j in jobs))

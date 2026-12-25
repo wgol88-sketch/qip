@@ -15,10 +15,14 @@ GRAPHIC = obj(type=dict(type="string", enum=GRAPHICS), title=text_("short headin
               start=dict(type="number", description="timeline start"), end=dict(type="number", description="timeline end"), unit=text_("unit after numbers, or empty"))
 
 
+ALL_3D = """The whole film is one long 3D animation, without photographs or footage. Every sentence must describe something that can be built from solid objects and moved: ships, hulls, machines, buildings, water, maps, simple figures, cutaways, forces.
+Tell it through places, objects and events, not through faces, documents, opinions or moods. Keep to a small cast of objects and sets that return through the film, so the viewer recognises them. Each chapter is one continuous sequence of about three minutes with its own set and its own event."""
+
+
 class DocBrain(Brain):
-    def write_doc(self, topic, lang, language, minutes, fmt, notes, stage, draft, save):
+    def write_doc(self, topic, lang, language, minutes, fmt, notes, stage, draft, save, all3d=False):
         """draft: уже зроблене раніше. save() викликається після кожного кроку, тому перерва нічого не губить."""
-        n = max(3, min(12, round(minutes / 1.6)))
+        n = max(2, min(8, round(minutes / 2.8))) if all3d else max(3, min(12, round(minutes / 1.6)))
         words = round(minutes * 60 * WORDS_PER_SECOND / n)
         shape = ALLOWED.get(fmt, ALLOWED["free"])[1]
         if "outline" not in draft:
@@ -29,7 +33,7 @@ Shape: {shape}.
 Search the web first to learn what is really known and which photographs and footage exist. Then plan exactly {n} chapters of similar length.
 Chapter 1 opens inside a concrete, surprising situation and makes one promise that only the last chapter fulfils. Every chapter answers a question raised before it and raises the next one.
 Each chapter has its own subject, so nothing is told twice. Vary the scale: people, machines, numbers, places.
-Everything is illustrated with real photographs and footage, so prefer things that have been photographed.""",
+{ALL_3D if all3d else 'Everything is illustrated with real photographs and footage, so prefer things that have been photographed.'}""",
                 obj(titles=list_(text_(f"honest, curiosity-driven title in {language}; give 3")), plot=text_("the storyline in 3-4 sentences, in Ukrainian"), description=text_(f"3-sentence video description in {language}"),
                     chapters=list_(obj(title=text_(f"2-5 words in {language}"), covers=text_("what this chapter tells, in order"), hook=text_("the question it leaves open"))),
                     mechanism=dict(type="integer", description="index of the chapter whose hidden mechanism would gain most from a 3D cutaway animation, -1 if none")), search=True)[0]
@@ -81,7 +85,7 @@ Narration written so far:
 
 Write chapter {i + 1}, "{chapters[i]['title']}", about {words} words. Continue naturally from the last sentence above; never repeat a fact, example or phrase already used and never announce the chapter.
 {'The first sentence must make a stranger stop scrolling: a concrete situation or contradiction, not a greeting or a promise.' if i == 0 else ''}{'This is the end: fulfil the promise of the opening and stop on one concrete image. No summary, no call to subscribe.' if i == len(parts) - 1 else ''}
-Every sentence gives the viewer something to see. Numbers as a narrator would read them.
+{ALL_3D if all3d else "Every sentence gives the viewer something to see."} Numbers as a narrator would read them.
 
 Verified facts for this chapter, the only ones you may state as fact:
 {p['facts']}""", obj(script=text_("the narration of this chapter only")))["script"].strip()
@@ -105,7 +109,7 @@ Verified facts for this chapter, the only ones you may state as fact:
                 "mechanism": o["mechanism"], "words": count, "seconds": round(count / WORDS_PER_SECOND)}
 
     # ---------- кадри ----------
-    def plan_shots(self, title, chapter, shots, language, look, model3d):
+    def plan_shots(self, title, chapter, shots, language, look, seconds3d=0):
         lines = "\n".join(f"{i} ({s['length']:.1f}s): {s['text']}" for i, s in enumerate(shots))
         out = self.ask("You are the picture editor of a documentary channel. You illustrate narration with real archive photographs, footage and clean information graphics.", f"""Documentary: "{title}". Chapter: "{chapter}". The narration is cut into {len(shots)} shots:
 {lines}
@@ -120,8 +124,9 @@ For every shot, in order:
   timeline: a scale from start to end (hours of a day 0-24, or years) with items at their value. chips: 2-7 coloured categories in a row (text, sub, color).
   compare: 2-4 bars with values and a unit. list: 2-5 short points. quote: title = exact words from the narration, items[0].text = who said it.
   timeline, chips, compare and list may continue over neighbouring shots: repeat them unchanged and move `active` to the item being spoken about.
-{f'''- `model`: this chapter also gets one 3D cutaway animation of its mechanism. Choose the unbroken run of 3 to 6 shots that explains how it works.''' if model3d else '- `model`: use from = -1 and to = -1.'}""",
-            obj(shots=list_(obj(show=text_(), video=dict(type="boolean"), queries=list_(text_()), graphic=GRAPHIC)), model=obj(**{"from": dict(type="integer"), "to": dict(type="integer")})))
+{f'''- `models`: this chapter also gets 3D animation, about {seconds3d:.0f} seconds in total, in unbroken runs of neighbouring shots (`from`-`to`, inclusive). One run is 15-60 seconds and never includes shot 0; add up the shot lengths to reach the total.
+  Choose the stretches that photographs cannot show: how a mechanism works, a cutaway, an event at sea, a route, a layout, a process, sizes compared. Leave people, faces, documents and archive moments to photographs.''' if seconds3d else '- `models`: return an empty list.'}""",
+            obj(shots=list_(obj(show=text_(), video=dict(type="boolean"), queries=list_(text_()), graphic=GRAPHIC)), models=list_(obj(**{"from": dict(type="integer"), "to": dict(type="integer")}))))
         return out
 
     def choose(self, title, rows, sheet):
