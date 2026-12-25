@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -160,6 +161,27 @@ from flow_bot import FlowBot  # noqa: E402
 flow = FlowBot(CONFIG_DIR / "chrome-profile", OUTPUT_DIR, save_images, load_config)
 
 
+# ---------- відео з тексту ----------
+from video_studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, VideoError, VideoStudio  # noqa: E402
+
+
+def gemini_models():
+    req = urllib.request.Request(f"{API_ROOT}/models?pageSize=1000", headers={"x-goog-api-key": api_key()})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return [m["name"].split("/")[-1] for m in json.loads(r.read()).get("models", [])
+                if "generateContent" in m.get("supportedGenerationMethods", [])]
+
+
+def scene_image(model, *args):
+    return generate_gemini(model if any(m["id"] == model for m in MODELS) else MODELS[0]["id"], *args)
+
+
+studio = VideoStudio(load_config, _post, scene_image, gemini_models)
+MEDIA_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".jpg": "image/jpeg",
+               ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".wav": "audio/wav",
+               ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+
+
 # ---------- HTTP ----------
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -181,6 +203,97 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _media(self, path):
+        """Віддає файл частинами: без цього вікно macOS не програє відео."""
+        size = path.stat().st_size
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes="):
+            a, _, b = rng[6:].split(",")[0].partition("-")
+            try:
+                start, end = (int(a), int(b) if b else end) if a else (max(0, size - int(b)), end)
+            except ValueError:
+                pass
+            end = min(end, size - 1)
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            code = 206
+        self.send_response(code)
+        self.send_header("Content-Type", MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0 and (chunk := f.read(min(left, 1 << 18))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _video_get(self, path):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(self.path.partition("?")[2]).items()}
+        if path == "/api/video/info":
+            cfg = load_config()
+            return self._json({"voices": studio.voices(), "langs": {k: v[0] for k, v in LANGS.items()},
+                               "aspects": list(SIZES), "models": MODELS, "has_key": bool(api_key()),
+                               "has_pexels": bool(cfg.get("pexels_key")), "has_pixabay": bool(cfg.get("pixabay_key"))})
+        if path == "/api/video/status":
+            return self._json(studio.job)
+        if path == "/api/video/projects":
+            return self._json(studio.projects())
+        if path == "/api/video/project":
+            return self._json(studio.view(q.get("id")))
+        if path == "/api/video/design.wav":
+            f = VIDEO_DIR / "tmp" / "design.wav"
+        else:
+            f = studio.file(q.get("id"), q.get("name", "")) if path == "/api/video/file" else None
+        return self._media(f) if f and f.exists() else self._json({"error": "not found"}, 404)
+
+    def _video_post(self, path, body):
+        if path == "/api/video/create":
+            if not api_key():
+                raise VideoError("Спершу додайте ключ Gemini в налаштуваннях.")
+            return self._json({"id": studio.create(body)})
+        if path == "/api/video/scene":
+            studio.edit_scene(body)
+        elif path == "/api/video/build":
+            studio.rebuild(body)
+        elif path == "/api/video/resume":
+            studio.resume(body.get("id"))
+        elif path == "/api/video/stop":
+            studio.stop()
+        elif path == "/api/video/voice/design":
+            text, lang = (body.get("description") or "").strip(), body.get("lang")
+            if not text or lang not in LANGS:
+                raise VideoError("Опишіть голос і оберіть мову.")
+            studio.start(None, studio.design_voice, text, lang)
+        elif path == "/api/video/voice/keep":
+            wav = VIDEO_DIR / "tmp" / "design.wav"
+            if not wav.exists() or body.get("lang") not in SAMPLES:
+                raise VideoError("Спершу створіть голос.")
+            return self._json({"voice": studio.save_voice(body.get("name") or "", body["lang"], SAMPLES[body["lang"]], wav)})
+        elif path == "/api/video/voice/clone":
+            f = VIDEO_DIR / "tmp" / Path(body.get("file") or "").name
+            if not f.is_file() or body.get("lang") not in LANGS:
+                raise VideoError("Додайте запис голосу.")
+            studio.start(None, studio.clone_voice, f, body.get("name") or "", body["lang"])
+        elif path == "/api/video/reveal":
+            d = studio.dir(body.get("id"))
+            target = d / "video.mp4"
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(target)] if target.exists() else ["open", str(d)])
+        else:
+            return self._json({"error": "not found"}, 404)
+        return self._json({"ok": True})
+
     def _body(self):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}")
@@ -189,6 +302,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/":
             return self._file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+        if path == "/video":
+            return self._file(STATIC_DIR / "video.html", "text/html; charset=utf-8")
+        if path.startswith("/api/video/"):
+            try:
+                return self._video_get(path)
+            except VideoError as e:
+                return self._json({"error": str(e)}, 400)
         if path == "/api/info":
             return self._json({"models": MODELS, "aspects": ASPECTS, "has_key": bool(api_key()), "sizes": IMAGE_SIZES,
                                "output_dir": str(OUTPUT_DIR)})
@@ -206,10 +326,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?")[0]
         try:
+            if path == "/api/video/upload":
+                name = urllib.parse.parse_qs(self.path.partition("?")[2]).get("name", [""])[0]
+                return self._json({"file": studio.save_upload(name, self.rfile, int(self.headers.get("Content-Length", 0)))})
             body = self._body()
+            if path.startswith("/api/video/"):
+                return self._video_post(path, body)
             if path == "/api/settings":
                 cfg = load_config()
-                cfg["api_key"] = (body.get("api_key") or "").strip()
+                for k in ("api_key", "pexels_key", "pixabay_key"):
+                    if k in body:
+                        cfg[k] = (body[k] or "").strip()
                 save_config(cfg)
                 return self._json({"ok": True, "has_key": bool(api_key())})
             if path == "/api/generate":
@@ -256,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                 if sys.platform == "darwin":
                     subprocess.Popen(["open", "-R", str(target)] if name else ["open", str(target)])
                 return self._json({"ok": True})
+        except VideoError as e:
+            return self._json({"error": str(e)}, 400)
         except ApiError as e:
             return self._json({"error": str(e)}, 502)
         except Exception as e:
