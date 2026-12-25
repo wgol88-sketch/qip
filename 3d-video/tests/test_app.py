@@ -165,6 +165,13 @@ class Documentary(App):
         self.assertEqual(self.wait()["error"], "")
         after = {f.name: f.stat().st_mtime_ns for f in (d / "segs").iterdir()}
         self.assertEqual(len(set(after.items()) - set(before.items())), 1)
+        # уривок старого фільму: завантажуються лише потрібні 12 секунд
+        k, opt = next((i, o["id"]) for i, x in enumerate(self.call("/api/project?id=" + pid)["shots"]) for o in x["options"] if o["source"] == "Internet Archive")
+        self.assertGreaterEqual(int(opt.split("-")[-1]), 20, "без титрів")
+        self.call("/api/shot", {"id": pid, "shot": k, "action": "pick", "option": opt})
+        self.assertEqual(self.wait()["error"], "")
+        clip = d / "media" / self.call("/api/project?id=" + pid)["shots"][k]["media"]["file"]
+        self.assertAlmostEqual(float(self.probe(clip, "format=duration")[0]), 12, delta=.5)
         self.call("/api/keys", {"pexels_key": "secret"})
         self.assertEqual((self.call("/api/info")["keys"], oct((self.tmp / "video" / "config.json").stat().st_mode)[-3:]), (["pexels_key"], "600"))
 
@@ -292,6 +299,8 @@ class Kit(unittest.TestCase):
 
         def http(url, *a):
             asked.append(url)
+            if "advancedsearch" in url:
+                return b'{"response": {"docs": []}}'
             if "generator=search" in url:
                 return b'{"error": {"code": "cirrussearch-too-busy-error"}}'
             if "allcategories" in url:

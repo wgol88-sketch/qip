@@ -465,7 +465,11 @@ class DocMixin:
         try:
             if not f.exists():
                 tmp = f.with_suffix(".part")
-                tmp.write_bytes(media.http(url, timeout=180, stopped=self.cancelled.is_set))
+                if "start" in it:  # уривок довгого фільму: завантажується тільки він
+                    from studio import ffmpeg
+                    ffmpeg("-ss", it["start"], "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp)
+                else:
+                    tmp.write_bytes(media.http(url, timeout=180, stopped=self.cancelled.is_set))
                 length = self.prepare(tmp, f)
             else:
                 length = it.get("duration", 0)

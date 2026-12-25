@@ -11,6 +11,9 @@ import urllib.request
 PEXELS = os.environ.get("VIDEO3D_PEXELS_ROOT", "https://api.pexels.com")
 PIXABAY = os.environ.get("VIDEO3D_PIXABAY_ROOT", "https://pixabay.com")
 COMMONS = os.environ.get("VIDEO3D_COMMONS_ROOT", "https://commons.wikimedia.org")
+ARCHIVE = os.environ.get("VIDEO3D_ARCHIVE_ROOT", "https://archive.org")
+# державні фільми США, рекламні й навчальні стрічки, кінохроніка; решту завантажують випадкові люди з довільними ліцензіями
+TRUSTED = "(collection:(prelinger OR FedFlix OR universal_newsreels) OR (licenseurl:*publicdomain* AND creator:(Navy OR Army OR \"Atomic Energy\" OR \"Department of\" OR \"Coast Guard\")))"
 FREE = r"(?i)(public domain|pd\b|cc0|cc[ -]by[ -]\d|no restrictions)"
 FREE_SA = FREE[:-1] + r"|cc[ -]by[ -]sa)"  # лише якщо автор відео сам це дозволив
 PAUSE = 0.35 if COMMONS.startswith("https") else 0
@@ -147,6 +150,42 @@ def _files(query, video, sa=False):
     return out
 
 
+def archive(query, video, get, stopped=lambda: False, **_):
+    """Стара кінохроніка з Internet Archive. Кожна мініатюра фільму є окремим уривком зі своїм часом."""
+    if not video:
+        return []
+
+    def ask(url):
+        if url not in _memo:
+            _memo[url] = json.loads(get(url))
+        return _memo[url]
+    words = re.findall(r"\w{2,}", query)
+    films = []
+    for part in dict.fromkeys((" AND ".join(words), " AND ".join(words[-2:]))):
+        q = _q(q=f"(title:({part})^4 OR description:({part}) OR subject:({part})) AND mediatype:movies AND {TRUSTED}", rows=3, output="json")
+        films = ask(f"{ARCHIVE}/advancedsearch.php?{q}&fl[]=identifier&fl[]=title")["response"]["docs"] if part else []
+        if films:
+            break
+    clips = []
+    for film in films:
+        name = film["identifier"]
+        files = ask(f"{ARCHIVE}/metadata/{urllib.parse.quote(name)}").get("files") or []
+        mp4 = [f for f in files if f["name"].endswith(".mp4") and int(float(f.get("height") or 0)) >= 240]
+        if not mp4:
+            continue
+        best = min(mp4, key=lambda f: (int(float(f["height"])) < 480, int(f.get("size") or 0)))
+        path = lambda f: f"{ARCHIVE}/download/{urllib.parse.quote(name)}/{urllib.parse.quote(f)}"
+        stem = re.sub(r"(\.ia|_512kb)?\.mp4$", "", best["name"])
+        shots = sorted((int(m[1]), f["name"]) for f in files if (m := re.search(r"\.thumbs/" + re.escape(stem) + r"_(\d{6})\.jpg$", f["name"])))
+        length = float(best.get("length") or 0) if re.fullmatch(r"[\d.]+", str(best.get("length") or "")) else 0
+        shots = [s for s in shots if s[0] >= 20 and (not length or s[0] < length - 25)]  # без титрів
+        step = max(1, len(shots) // 6)
+        clips.append([{"id": f"archive-{re.sub(r'[^A-Za-z0-9-]', '-', name)[:60]}-{t}", "photo": False, "thumb": path(f), "duration": 12, "start": t, "source": "Internet Archive", "author": str(film.get("title", name))[:80],
+                       "page": f"https://archive.org/details/{name}", "name": f"{film.get('title', '')} (film, {t // 60}:{t % 60:02})"[:140],
+                       "files": [(int(float(best.get("width") or 640)), int(float(best["height"])), path(best["name"]))]} for k in range(step) for t, f in shots[k::step]])
+    return [c[k] for k in range(max(map(len, clips), default=0)) for c in clips if k < len(c)]
+
+
 def pexels(query, video, get, key, portrait=False):
     q = _q(query=query, per_page=8, orientation="portrait" if portrait else "landscape")
     d = json.loads(get(f"{PEXELS}/{'videos' if video else 'v1'}/search?{q}", {"Authorization": key}))
@@ -184,15 +223,17 @@ def pick_file(files, w, h):
 def search(queries, video, keys, log, stopped, portrait=False, most=8, used=()):
     """Кандидати з усіх джерел упереміш, без повторів."""
     get = lambda url, headers=None: http(url, headers, 40, stopped)
-    sources = [(commons, None)] + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
+    sources = [(commons, None), (archive, None)] + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
     found, seen, answered = [], set(used), 0
     for q in queries:
-        for kind in ([True, False] if video else [False]):
+        for kind in ([True, False] if video else [False, True]):
+            if len(found) >= most:
+                break
             lists = []
             for fn, key in sources:
                 try:
                     lists.append(fn(q, kind, get, **({"key": key, "portrait": portrait} if key else {"stopped": stopped, "log": log, "sa": bool(keys.get("by_sa"))})))
-                    answered += 1
+                    answered += bool(lists[-1]) or fn is not archive
                 except MediaError:
                     raise
                 except Exception as e:

@@ -147,6 +147,6 @@ For every shot, in order:
 {listing}
 
 For every row return `best`: candidate numbers that truly fit, best first, at most 3. A picture fits when it shows the thing, place and era the narration means, or an honest general view of it.
-Leave out pictures of a different ship, person, country or era than the one named, maps and documents unless wanted, collages, visible watermarks, and anything unclear, tiny or ugly. An empty list is better than a misleading picture.
+Leave out pictures of a different ship, person, country or era than the one named, maps and documents unless wanted, collages, wartime propaganda films, title cards, visible watermarks, and anything unclear, tiny or ugly. An empty list is better than a misleading picture.
 `x`, `y`: where the main subject is in the best one, 0-1 from the left and top. `retry`: two new, broader English search queries if nothing fits, otherwise empty.""",
             obj(rows=list_(obj(row=dict(type="integer"), best=list_(dict(type="integer")), x=dict(type="number"), y=dict(type="number"), retry=list_(text_())))), [sheet], model=EYE)["rows"]

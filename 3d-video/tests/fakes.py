@@ -169,12 +169,29 @@ class Media(BaseHTTPRequestHandler):
             else:
                 names = []
             data, kind = json.dumps({"query": {"pages": pages, "allcategories": names}} if n > 2 else {"error": {"code": "cirrussearch-too-busy-error"}}).encode(), "application/json"
+        elif self.path.startswith("/advancedsearch.php"):
+            data, kind = json.dumps({"response": {"docs": [{"identifier": "old-film", "title": "Scrapping a Ship"}]}}).encode(), "application/json"
+        elif self.path.startswith("/metadata/"):
+            files = [{"name": "f.mp4", "width": "320", "height": "240", "length": "100", "size": "9"}] + [{"name": f"old-film.thumbs/f_{t:06}.jpg"} for t in range(1, 100, 6)]
+            data, kind = json.dumps({"files": files}).encode(), "application/json"
+        elif self.path.endswith("f.mp4"):  # ffmpeg читає уривок частинами
+            film = (Path(self.root) / "f.mp4").read_bytes()
+            a = int((self.headers.get("Range") or "bytes=0-")[6:].split("-")[0])
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {a}-{len(film) - 1}/{len(film)}")
+            self.send_header("Content-Length", str(len(film) - a))
+            self.end_headers()
+            try:
+                self.wfile.write(film[a:])
+            except OSError:
+                pass
+            return
         elif self.path.endswith(".webm"):
             data, kind = (Path(self.root) / "v.webm").read_bytes(), "video/webm"
         else:
             from PIL import Image, ImageDraw
             import io
-            k = int(self.path.split("/")[-1][:-4])
+            k = int(self.path.split("/")[-1][:-4].replace("f_", ""))
             im = Image.new("RGB", (1500, 1000 if k % 2 else 2400), ((k * 53) % 200, (k * 97) % 200, 120))
             ImageDraw.Draw(im).ellipse((300, 250, 600, 550), fill="white")
             b = io.BytesIO()
@@ -190,10 +207,11 @@ class Media(BaseHTTPRequestHandler):
 def make_media(folder, ffmpeg):
     Media.root = folder
     subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x480:r=25:d=2", "-c:v", "libvpx", "-b:v", "1M", str(Path(folder) / "v.webm")], check=True)
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=5:d=100", "-pix_fmt", "yuv420p", str(Path(folder) / "f.mp4")], check=True)
     s = ThreadingHTTPServer(("127.0.0.1", 0), Media)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     root = f"http://127.0.0.1:{s.server_address[1]}"
-    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root}
+    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_ARCHIVE_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root}
 
 
 def make_claude(folder):
