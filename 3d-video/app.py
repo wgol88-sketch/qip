@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""3D-відео: тема -> сценарій -> 3D-анімація з озвучкою. Запуск: подвійний клік по «3D-відео.command»."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from brain import FORMATS, MODELS, BrainError, find_claude, plain_env
+from studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, Studio, VideoError
+
+APP_NAME = "3D-відео"
+PAGE = Path(__file__).resolve().parent / "static" / "index.html"
+MEDIA = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".wav": "audio/wav", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+studio = Studio()
+
+
+def claude_status():
+    exe = find_claude()
+    if not exe:
+        return {"installed": False, "signed": False}
+    try:
+        r = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=20, env=plain_env())
+        return {"installed": True, "signed": bool(json.loads(r.stdout).get("loggedIn"))}
+    except Exception:
+        return {"installed": True, "signed": False}
+
+
+def terminal(command):
+    """Встановлення і вхід ідуть у Терміналі, щоб було видно, що саме виконується."""
+    if sys.platform != "darwin":
+        raise VideoError(f"Виконайте в терміналі: {command}")
+    script = command.replace("\\", "\\\\").replace('"', '\\"')
+    subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate', "-e", f'tell application "Terminal" to do script "{script}"'], check=False)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, body, ctype, code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8", code)
+
+    def _media(self, path):
+        """Віддає файл частинами: без цього вікно macOS не програє відео."""
+        size = path.stat().st_size
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes="):
+            a, _, b = rng[6:].split(",")[0].partition("-")
+            try:
+                start, end = (int(a), int(b) if b else end) if a else (max(0, size - int(b)), end)
+            except ValueError:
+                pass
+            end = min(end, size - 1)
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            code = 206
+        self.send_response(code)
+        self.send_header("Content-Type", MEDIA.get(path.suffix.lower(), "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0 and (chunk := f.read(min(left, 1 << 18))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _local(self):
+        """Сторонні сайти в браузері не можуть керувати програмою."""
+        host = f"127.0.0.1:{self.server.server_address[1]}"
+        return self.headers.get("Host") == host and self.headers.get("Origin", f"http://{host}") == f"http://{host}"
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        if not self._local():
+            return self._json({"error": "forbidden"}, 403)
+        try:
+            if path == "/":
+                return self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
+            if path == "/api/info":
+                return self._json({"voices": studio.voices(), "langs": {k: v[0] for k, v in LANGS.items()}, "aspects": list(SIZES), "models": MODELS,
+                                   "formats": {k: v[0] for k, v in FORMATS.items()}})
+            if path == "/api/claude":
+                return self._json(claude_status())
+            if path == "/api/status":
+                return self._json(studio.job)
+            if path == "/api/script":
+                return self._json({"script": studio.last_script()})
+            if path == "/api/projects":
+                return self._json(studio.projects())
+            if path == "/api/project":
+                return self._json(studio.view(q.get("id")))
+            f = VIDEO_DIR / "tmp" / "design.wav" if path == "/api/design.wav" else studio.file(q.get("id"), q.get("name", "")) if path == "/api/file" else None
+            return self._media(f) if f and f.exists() else self._json({"error": "not found"}, 404)
+        except VideoError as e:
+            self._json({"error": str(e)}, 400)
+
+    def do_POST(self):
+        path, _, query = self.path.partition("?")
+        if not self._local():
+            return self._json({"error": "forbidden"}, 403)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if path == "/api/upload":
+                name = urllib.parse.parse_qs(query).get("name", [""])[0]
+                return self._json({"file": studio.save_upload(name, self.rfile, length)})
+            return self._json(self._act(path, json.loads(self.rfile.read(length) or b"{}")) or {"ok": True})
+        except (VideoError, BrainError) as e:
+            self._json({"error": str(e)}, 400)
+        except Exception as e:
+            self._json({"error": f"Внутрішня помилка: {e}"}, 500)
+
+    def _act(self, path, body):
+        if path in ("/api/script", "/api/create", "/api/resume", "/api/change"):
+            if not find_claude():
+                raise VideoError("Спершу встановіть Claude Code: кнопка «Claude» вгорі.")
+        if path == "/api/script":
+            return studio.start_script(body)
+        if path == "/api/create":
+            return {"id": studio.create(body)}
+        if path == "/api/resume":
+            return studio.resume(body.get("id"))
+        if path == "/api/change":
+            return studio.change(body)
+        if path == "/api/undo":
+            return studio.undo(body.get("id"))
+        if path == "/api/stop":
+            return studio.stop()
+        if path == "/api/claude/install":
+            return terminal("curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude auth login")
+        if path == "/api/claude/login":
+            exe = find_claude()
+            if not exe:
+                raise VideoError("Спершу встановіть Claude Code.")
+            return terminal(f"'{exe}' auth login")
+        if path == "/api/voice/design":
+            text, lang = (body.get("description") or "").strip(), body.get("lang")
+            if not text or lang not in SAMPLES:
+                raise VideoError("Опишіть голос і оберіть мову.")
+            return studio.start(None, studio.design_voice, text, lang)
+        if path == "/api/voice/keep":
+            wav = VIDEO_DIR / "tmp" / "design.wav"
+            if not wav.exists() or body.get("lang") not in SAMPLES:
+                raise VideoError("Спершу створіть голос.")
+            return {"voice": studio.save_voice(body.get("name") or "", body["lang"], SAMPLES[body["lang"]], wav)}
+        if path == "/api/voice/clone":
+            f = VIDEO_DIR / "tmp" / Path(body.get("file") or "").name
+            if not f.is_file() or body.get("lang") not in SAMPLES:
+                raise VideoError("Додайте запис голосу.")
+            return studio.start(None, studio.clone_voice, f, body.get("name") or "", body["lang"])
+        if path == "/api/reveal":
+            d = studio.dir(body.get("id"))
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(d / "video.mp4")] if (d / "video.mp4").exists() else ["open", str(d)])
+            return None
+        raise VideoError("Невідома дія.")
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("VIDEO3D_PORT", 0))), Handler)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    print(f"{APP_NAME} працює: {url}", flush=True)
+    try:
+        if os.environ.get("VIDEO3D_NO_WINDOW"):
+            threading.Event().wait()
+        try:
+            import webview
+            webview.create_window(APP_NAME, url, width=1320, height=880, min_size=(960, 620))
+            webview.start()
+        except ImportError:
+            import webbrowser
+            webbrowser.open(url)
+            print("Відкрито у браузері. Ctrl+C для виходу.")
+            threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        studio.stop()
+        time.sleep(1)  # встигають завершитися Claude і рендер
+
+
+if __name__ == "__main__":
+    main()

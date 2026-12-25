@@ -1,0 +1,203 @@
+"""Окремий процес для голосу: Qwen3-TTS + Whisper через mlx-audio (Mac на чипах Apple).
+
+Запуск: python tts_worker.py job.json
+Прогрес і результат друкуються рядками JSON із префіксом @@.
+Окремий процес звільняє пам'ять Mac, щойно озвучка готова.
+"""
+import difflib
+import json
+import re
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import numpy as np
+
+MODELS = {
+    "preset": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
+    "design": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
+    "clone": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
+    "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16",
+}
+RATE = 24000
+GOOD_MATCH = 0.8
+MAX_TRIES = 3
+
+
+def emit(kind, **data):
+    print("@@" + json.dumps({"type": kind, **data}, ensure_ascii=False), flush=True)
+
+
+def norm(word):
+    return re.sub(r"[^\w]", "", word.lower().replace("ё", "е"))
+
+
+def read_wav(path):
+    with wave.open(str(path), "rb") as w:
+        data = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+        if w.getnchannels() > 1:
+            data = data.reshape(-1, w.getnchannels()).mean(axis=1)
+        return data, w.getframerate()
+
+
+def write_wav(path, audio, rate=RATE):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+
+
+def trim(audio, rate=RATE, pad=0.04):
+    """Прибирає тишу на краях."""
+    if not len(audio):
+        return audio
+    loud = np.where(np.abs(audio) > max(0.008, np.abs(audio).max() * 0.02))[0]
+    if not len(loud):
+        return audio
+    p = int(pad * rate)
+    return audio[max(0, loud[0] - p): loud[-1] + p]
+
+
+def align(text, heard, duration):
+    """Час для кожного слова оригінального тексту. heard: [(слово, початок, кінець)] від Whisper.
+
+    Повертає (слова, збіг 0..1). Слова, яких Whisper не почув так само, отримують час між сусідами.
+    """
+    words = text.split()
+    a = [norm(w) for w in words]
+    pairs = [(norm(w), s, e) for w, s, e in heard if norm(w)]
+    b = [p[0] for p in pairs]
+    match = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    times = [None] * len(words)
+    for i, j, n in match.get_matching_blocks():
+        for k in range(n):
+            times[i + k] = (pairs[j + k][1], pairs[j + k][2])
+    i = 0
+    while i < len(words):
+        if times[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < len(words) and times[j] is None:
+            j += 1
+        left = times[i - 1][1] if i else 0.0
+        right = max(left, times[j][0] if j < len(words) else duration)
+        size = [len(w) + 1 for w in words[i:j]]
+        t = left
+        for k, n in enumerate(size):
+            step = (right - left) * n / sum(size)
+            times[i + k] = (t, t + step)
+            t += step
+        i = j
+    out, last = [], 0.0
+    for w, (s, e) in zip(words, times):
+        s = min(max(s, last), duration)
+        e = min(max(e, s), duration)
+        out.append({"w": w, "s": round(s, 3), "e": round(e, 3)})
+        last = s
+    score = difflib.SequenceMatcher(None, "".join(a), "".join(b), autojunk=False).ratio()
+    return out, score
+
+
+class Whisper:
+    def __init__(self):
+        emit("log", text="Завантажую Whisper (першого разу близько 1,6 ГБ)…")
+        from mlx_audio.stt.utils import load
+        self.model = load(MODELS["whisper"])
+
+    def words(self, path, lang):
+        result = self.model.generate(str(path), language=lang, word_timestamps=True)
+        return [(w["word"], float(w["start"]), float(w["end"]))
+                for seg in (result.segments or []) for w in seg.get("words", [])]
+
+    def text(self, path, lang):
+        return self.model.generate(str(path), language=lang).text.strip()
+
+
+class Qwen:
+    def __init__(self, kind):
+        emit("log", text="Завантажую Qwen3-TTS (першого разу кілька гігабайтів)…")
+        from mlx_audio.tts.utils import load_model
+        self.model = load_model(MODELS[kind])
+
+    def speak(self, text, language, **kw):
+        kw = {k: v for k, v in kw.items() if v}
+        parts = [np.array(r.audio, dtype=np.float32).reshape(-1)
+                 for r in self.model.generate(text, lang_code=language, **kw)]
+        if not parts:
+            raise RuntimeError("Qwen3-TTS не повернула звук.")
+        return trim(np.concatenate(parts))
+
+
+def say(text, voice, path):
+    """Системний голос macOS: запасний варіант і для мов, яких немає в Qwen3-TTS."""
+    cmd = ["say", "--file-format=WAVE", f"--data-format=LEI16@{RATE}", "-o", str(path)]
+    if voice:
+        cmd += ["-v", voice]
+    r = subprocess.run(cmd + ["--", text], capture_output=True, text=True)
+    if r.returncode or not Path(path).exists():
+        raise RuntimeError(f"Голос macOS «{voice}» недоступний. Додайте його: Системні налаштування → "
+                           "Доступність → Озвучення вмісту → Системний голос.")
+    return trim(read_wav(path)[0])
+
+
+def job_speak(job):
+    out, voice = Path(job["out"]), job["voice"]
+    lang, sentences = job["lang"], job["sentences"]
+    if voice["kind"] == "say":
+        make = lambda text, path: say(text, voice.get("speaker"), path)
+    else:
+        qwen = Qwen(voice["kind"])
+        opts = ({"voice": voice["speaker"], "instruct": voice.get("style")} if voice["kind"] == "preset"
+                else {"ref_audio": voice["ref_audio"], "ref_text": voice["ref_text"]})
+        make = lambda text, path: qwen.speak(text, job["language"], **opts)
+    whisper = None
+    try:
+        whisper = Whisper()
+    except Exception as e:
+        emit("log", text=f"Whisper недоступний ({e}). Час слів буде приблизним.")
+    result = []
+    for i, text in enumerate(sentences):
+        emit("progress", done=i, total=len(sentences))
+        path, best = out / f"s{i:03}.wav", None
+        for attempt in range(MAX_TRIES if whisper and voice["kind"] != "say" else 1):
+            audio = make(text, path)
+            write_wav(path, audio)
+            duration = len(audio) / RATE
+            words, score = align(text, whisper.words(path, lang) if whisper else [], duration)
+            if best is None or score > best[0]:
+                best = (score, audio, words, duration)
+            if not whisper or score >= GOOD_MATCH:
+                break
+            emit("log", text=f"Речення {i + 1}: голос збігся з текстом на {score:.0%}, пробую ще раз.")
+        score, audio, words, duration = best
+        write_wav(path, audio)
+        if whisper and score < GOOD_MATCH:
+            emit("log", text=f"⚠️ Речення {i + 1}: прослухайте, голос може відрізнятися від тексту ({score:.0%}).")
+        result.append({"text": text, "file": path.name, "duration": round(duration, 3), "words": words,
+                       "score": round(score, 2) if whisper else None})
+    emit("result", sentences=result)
+
+
+def job_design(job):
+    audio = Qwen("design").speak(job["sample"], job["language"], instruct=job["description"])
+    write_wav(job["out"], audio)
+    emit("result", duration=len(audio) / RATE)
+
+
+def job_transcribe(job):
+    emit("result", text=Whisper().text(job["audio"], job["lang"]))
+
+
+if __name__ == "__main__":
+    task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    try:
+        {"speak": job_speak, "design": job_design, "transcribe": job_transcribe}[task["mode"]](task)
+    except ModuleNotFoundError as e:
+        emit("error", text=f"Не встановлено {e.name}. Запустіть програму через «Запустити.command» на Mac із чипом Apple.")
+        sys.exit(1)
+    except Exception as e:
+        emit("error", text=str(e) or type(e).__name__)
+        sys.exit(1)
