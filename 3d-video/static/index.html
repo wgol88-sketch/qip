@@ -55,6 +55,7 @@
   .shot .pic { cursor:zoom-in; } .shot .b span { font-variant-numeric:tabular-nums; }
   .tabs { display:flex; background:#0f1012; border-radius:10px; padding:3px; } .tabs button { flex:1; border:0; background:none; color:var(--muted); font:inherit; padding:7px; border-radius:8px; cursor:pointer; } .tabs [aria-selected=true] { background:#2a2c32; color:var(--text); }
   .chap { font-size:15px; margin:24px 0 10px; } .chap span { color:var(--muted); font-weight:400; margin-right:8px; font-variant-numeric:tabular-nums; } .weak { border-color:#b8862b; } .tag { color:var(--accent); }
+  .wait { display:grid; place-items:center; color:var(--muted); font-size:12px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:5px; } .dot.ok { background:var(--ok); } .dot.bad { background:var(--err); }
   .wish { display:flex; flex-direction:column; gap:8px; width:100%; max-width:420px; } .result .side { flex:1; }
   .big img { max-width:100%; max-height:86vh; border-radius:10px; }
@@ -127,6 +128,8 @@
   <div class="hint">Архів Wikimedia Commons працює без ключа. Безкоштовні ключі Pexels і Pixabay додають сучасні відео. Зберігаються лише на цьому Mac.</div>
   <div><label class="t" for="kP">Pexels <span id="sP"></span> · <a href="https://www.pexels.com/api/" target="_blank" rel="noreferrer">отримати</a></label><input type="password" id="kP"></div>
   <div><label class="t" for="kX">Pixabay <span id="sX"></span> · <a href="https://pixabay.com/api/docs/" target="_blank" rel="noreferrer">отримати</a></label><input type="password" id="kX"></div>
+  <label class="check"><input type="checkbox" id="bySa"> Брати й фото з ліцензією CC BY-SA</label>
+  <div class="hint">Їх багато серед німецьких архівних фото. Умова: вказати автора, а якщо ваше відео вважатиметься переробкою фото, поширювати його під такою самою ліцензією.</div>
   <div class="row"><button class="btn" id="saveKeys">Зберегти</button><button class="ghost" data-close>Закрити</button></div>
 </div></div>
 
@@ -157,7 +160,7 @@ const options = (el, list) => { const old = el.value; el.innerHTML = list.map(([
 
 async function loadInfo(select) {
   info = await api("info"); const langs = Object.entries(info.langs);
-  $("sP").textContent = info.keys.includes("pexels_key") ? "✓ збережено" : ""; $("sX").textContent = info.keys.includes("pixabay_key") ? "✓ збережено" : "";
+  $("sP").textContent = info.keys.includes("pexels_key") ? "✓ збережено" : ""; $("sX").textContent = info.keys.includes("pixabay_key") ? "✓ збережено" : ""; $("bySa").checked = info.keys.includes("by_sa");
   options($("model"), Object.entries(info.models));
   options($("lang"), langs); options($("vLang"), langs.filter(l => l[0] !== "uk"));
   options($("aspect"), info.aspects.map(a => [a, {"16:9":"16:9 YouTube","9:16":"9:16 Shorts"}[a]])); fillVoices(select); setMode(mode);
@@ -182,9 +185,9 @@ function fillVoices(select) {
   if (select) $("voice").value = select; showStyle();
 }
 const showStyle = () => $("vstyleBox").hidden = !$("voice").value.startsWith("preset:");
-$("lang").onchange = () => fillVoices(); $("voice").onchange = showStyle;
+$("lang").onchange = () => { fillVoices(); $("text").oninput(); }; $("voice").onchange = showStyle;
 $("aspect").onchange = () => $("caps").checked = $("aspect").value === "9:16";
-$("text").oninput = () => { const n = $("text").value.replace(/^#.*$/gm, "").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${dur(n / 140 * 60)}` : ""; };
+$("text").oninput = () => { const n = $("text").value.replace(/^#.*$/gm, "").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${dur(n / (info?.pace[$("lang").value] || 2.2))}` : ""; };
 
 async function loadProjects() {
   const list = await api("projects"); $("projects").innerHTML = list.length ? "" : '<span class="hint">Поки порожньо</span>';
@@ -193,8 +196,8 @@ async function loadProjects() {
 async function open(id) { project = await api("project?id=" + id); render(); loadProjects(); }
 function renderDoc() {
   const p = project, clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`, wish = $("wish")?.value || "";
-  const pic = s => s.insert ? (s.still ? `<img class="pic" src="/api/file?id=${s.insert}&name=${s.still}&v=${p.built || 0}" alt="3D-сцена" loading="lazy">` : '<div class="pic"></div>')
-    : !s.media ? '<div class="pic"></div>' : s.media.photo ? `<img class="pic" src="${media("media/" + s.media.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + s.media.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`;
+  const pic = s => s.insert ? (s.still ? `<img class="pic" src="/api/file?id=${s.insert}&name=${s.still}&v=${p.built || 0}" alt="3D-сцена" loading="lazy">` : '<div class="pic wait">3D-сцена</div>')
+    : !s.media ? `<div class="pic wait">${p.ready ? "без фото" : "фото ще шукається"}</div>` : s.media.photo ? `<img class="pic" src="${media("media/" + s.media.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + s.media.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`;
   const names = { place:"місце", stat:"число", timeline:"шкала", chips:"плашки", compare:"порівняння", list:"список", quote:"цитата" }, threes = p.shots.filter((s, i) => s.insert && s.insert !== p.shots[i - 1]?.insert), three = threes[0], scene = $("wScene")?.value;
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
   $("view").innerHTML = `<div class="result">${p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : ""}
@@ -297,7 +300,7 @@ $("stop").onclick = () => api("stop", {});
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $("openKeys").onclick = () => $("mKeys").classList.add("on");
 $("insert3d").onchange = () => $("insertHint").textContent = ["third", "half", "all"].includes($("insert3d").value) ? ($("insert3d").value === "all" ? "Глави приблизно по 3 хвилини, кожна з кількох сцен. Оберіть це до написання сценарію: текст пишеться під анімацію. " : "") + "Кожна сцена до хвилини будується приблизно 5–10 хвилин і витрачає ліміт Claude. Після ліміту натисніть «Продовжити»: готові сцени збережено." : "";
-$("saveKeys").onclick = async () => { await api("keys", { pexels_key:$("kP").value, pixabay_key:$("kX").value }); $("kP").value = $("kX").value = ""; await loadInfo($("voice").value); $("mKeys").classList.remove("on"); };
+$("saveKeys").onclick = async () => { await api("keys", { pexels_key:$("kP").value, pixabay_key:$("kX").value, by_sa:$("bySa").checked }); $("kP").value = $("kX").value = ""; await loadInfo($("voice").value); $("mKeys").classList.remove("on"); };
 $("shSearch").onclick = () => editShot({ action:"search", query:$("shQ").value, video:$("shV").checked }); $("shNo").onclick = () => editShot({ action:"nographic" });
 $("shF").onchange = async () => { const f = $("shF").files[0]; if (f) try { editShot({ action:"upload", file:await upload(f) }); } catch (e) { $("shMsg").textContent = e.message; } };
 $("openClaude").onclick = () => { $("mClaude").classList.add("on"); loadClaude(); }; $("cCheck").onclick = loadClaude;

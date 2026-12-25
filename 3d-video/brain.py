@@ -11,7 +11,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from style import WORDS_PER_SECOND, numbers, robotic
+from style import numbers, pace, robotic
 
 KIT = Path(__file__).resolve().parent / "kit"
 MODELS = {"opus": "Opus: найкращі сцени", "sonnet": "Sonnet: швидше й економніше"}
@@ -149,7 +149,7 @@ class Brain:
 
     # ---------- сценарій ----------
     def write_script(self, topic, lang, language, seconds, fmt, notes, stage):
-        words = round(seconds * WORDS_PER_SECOND)
+        words = round(seconds * pace(lang))
         stage("Шукаю факти")
         source = obj(title=text_(), url=text_())
         research, seen = self.ask(
@@ -191,7 +191,7 @@ Length: about {words} words, never above {round(words * 1.1)}. Numbers as a narr
         stage("Перевіряю факти")
         text, checks = self.verify(text, facts)
         return {"topic": topic, "lang": lang, "titles": draft["titles"][:3], "plot": draft["plot"], "description": draft["description"], "script": text,
-                "sources": sources, "facts": facts, "style_left": left, "checks": checks, "words": len(text.split()), "seconds": round(len(text.split()) / WORDS_PER_SECOND)}
+                "sources": sources, "facts": facts, "style_left": left, "checks": checks, "words": len(text.split()), "seconds": round(len(text.split()) / pace(lang))}
 
     @staticmethod
     def real_sources(listed, seen):

@@ -13,11 +13,11 @@ import media
 from brain import BrainError
 from docbrain import DocBrain
 from render import ENCODE
-from render import ENCODE
+from style import PACE
 from sound import write_bed  # noqa: F401  (потрібен студії)
 from tts_worker import RATE, read_wav, write_wav
 
-KEYS = ("pexels_key", "pixabay_key")
+KEYS = ("pexels_key", "pixabay_key", "by_sa")
 CHAPTER_PAUSE = 0.8
 ROWS, COLS = 6, 6  # кадрів і кандидатів на одному аркуші для вибору
 
@@ -120,12 +120,30 @@ class DocMixin:
                 continue
         return out
 
+    def learn_pace(self, lang, words, seconds):
+        """Запам'ятовує справжній темп голосу, щоб наступний сценарій мав потрібну довжину."""
+        from studio import VIDEO_DIR
+        if words < 150:
+            return
+        PACE[lang] = round(min(3.2, max(1.2, words / seconds)), 2)
+        (VIDEO_DIR / "pace.json").write_text(json.dumps(PACE))
+
+    @staticmethod
+    def load_pace():
+        from studio import VIDEO_DIR
+        try:
+            PACE.update({k: float(v) for k, v in json.loads((VIDEO_DIR / "pace.json").read_text()).items()})
+        except (OSError, ValueError):
+            pass
+
     def save_keys(self, body):
         try:
             cfg = json.loads(self.config_file().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             cfg = {}
-        cfg.update({k: str(body[k]).strip() for k in KEYS if str(body.get(k) or "").strip()})
+        if "by_sa" in body:
+            cfg["by_sa"] = "1" if body["by_sa"] else ""
+        cfg.update({k: str(body[k]).strip() for k in KEYS[:2] if str(body.get(k) or "").strip()})
         self.config_file().parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.config_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
@@ -244,6 +262,7 @@ class DocMixin:
         chunks.append(np.zeros(int(1.4 * RATE), np.float32))
         write_wav(d / "voice.wav", np.concatenate(chunks))
         p["duration"] = round(t + 1.4, 3)
+        self.learn_pace(p["lang"], sum(len(c["words"]) for c in p["chapters"]), t)
         merged = []
         for s in shots:  # кадр коротший за 1,4 с не встигає прочитатися
             if merged and merged[-1]["ch"] == s["ch"] and s["start"] - merged[-1]["start"] < 1.4:
@@ -353,6 +372,12 @@ class DocMixin:
             self.stage("Шукаю фото й відео", at, total)
             self.find(p, batch, brain, spare)
             self.save(p)
+        left = [k for k in todo if "media" not in p["shots"][k]]
+        if left:  # один раз пропонуємо зачекати, далі ставимо найближчі фото
+            p["waited"] = True
+            self.save(p)
+            raise media.MediaError(f"Знайдено фото для {total - len(left)} кадрів із {total}. Пошук Wikimedia перевантажений. Зачекайте або додайте ключ Pexels у «Стоки», потім натисніть «Продовжити»: "
+                                   "решту кадрів програма дошукає, а чого не знайде, заповнить найближчими фото.")
         weak = sum(1 for s in p["shots"] if s.get("weak"))
         if weak:
             self.log(f"⚠️ Точного фото не знайшлося для кадрів: {weak}. Вони позначені, замініть їх вручну.")
@@ -386,6 +411,8 @@ class DocMixin:
                 return
         for k in look:
             s = p["shots"][k]
+            if media.busy() and not p.get("waited"):
+                continue  # повернемося, коли пошук оживе
             s["weak"] = True
             pool = [x for x in spare.get(s["ch"], []) if x["id"] not in used]
             if pool and self.take(p, s, pool[0]):

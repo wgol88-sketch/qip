@@ -2,7 +2,12 @@
 import re
 import statistics
 
-WORDS_PER_SECOND = 2.35
+# слів за секунду; після кожної озвучки уточнюється за справжнім голосом
+PACE = {"en": 2.35, "de": 1.65, "ru": 1.9, "uk": 1.9}
+
+
+def pace(lang):
+    return PACE.get(lang, 2.2)
 
 # Ознаки машинного тексту: (мова, вираз, пояснення)
 CLICHES = [

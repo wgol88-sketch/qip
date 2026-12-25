@@ -12,6 +12,7 @@ PEXELS = os.environ.get("VIDEO3D_PEXELS_ROOT", "https://api.pexels.com")
 PIXABAY = os.environ.get("VIDEO3D_PIXABAY_ROOT", "https://pixabay.com")
 COMMONS = os.environ.get("VIDEO3D_COMMONS_ROOT", "https://commons.wikimedia.org")
 FREE = r"(?i)(public domain|pd\b|cc0|cc[ -]by[ -]\d|no restrictions)"
+FREE_SA = FREE[:-1] + r"|cc[ -]by[ -]sa)"  # лише якщо автор відео сам це дозволив
 PAUSE = 0.35 if COMMONS.startswith("https") else 0
 _locks, _last, _guard = {}, {}, threading.Lock()
 
@@ -54,14 +55,14 @@ def _q(**kw):
     return urllib.parse.urlencode(kw)
 
 
-def wiki(url, get, stopped):
+def wiki(url, get, stopped, tries=5):
     """Перевантажений пошук Commons відповідає помилкою зі статусом 200, її легко сплутати з «нічого не знайдено»."""
-    for attempt in range(5):
+    for attempt in range(tries):
         d = json.loads(get(url))
         if "error" not in d:
             return d
         code = d["error"].get("code", "")
-        if not re.search(r"busy|ratelimit|maxlag|timeout", code) or attempt == 4:
+        if not re.search(r"busy|ratelimit|maxlag|timeout", code) or attempt == tries - 1:
             raise RuntimeError(f"пошук не відповів ({code})")
         for _ in range(5 * 3 * 2 ** attempt if PAUSE else 1):
             if stopped():
@@ -69,17 +70,67 @@ def wiki(url, get, stopped):
             time.sleep(.2)
 
 
-def commons(query, video, get, stopped=lambda: False, **_):
-    kind = "video" if video else "bitmap"
-    q = _q(action="query", format="json", generator="search", gsrnamespace=6, gsrlimit=15, gsrsearch=f"{query} filetype:{kind}",
-           prop="videoinfo" if video else "imageinfo", iiurlwidth=1920, viurlwidth=500, iiprop="url|size|mime|extmetadata", viprop="url|size|mime|extmetadata|derivatives")
-    pages = (wiki(f"{COMMONS}/w/api.php?{q}", get, stopped).get("query") or {}).get("pages", {})
+INFO = {False: dict(prop="imageinfo", iiurlwidth=1920, iiprop="url|size|mime|extmetadata"), True: dict(prop="videoinfo", viurlwidth=500, viprop="url|size|mime|extmetadata|derivatives")}
+_busy, _memo = [0], {}
+
+
+def busy():
+    """Чи перевантажений зараз повнотекстовий пошук Commons."""
+    return time.time() < _busy[0]
+
+
+def commons(query, video, get, stopped=lambda: False, log=lambda t: None, sa=False, **_):
+    """Пошук, а якщо він перевантажений, то категорії: вони працюють окремо від пошуку."""
+    if not busy():
+        try:
+            kind = "video" if video else "bitmap"
+            q = _q(action="query", format="json", generator="search", gsrnamespace=6, gsrlimit=15, gsrsearch=f"{query} filetype:{kind}",
+                   **INFO[video])
+            return _files(wiki(f"{COMMONS}/w/api.php?{q}", get, stopped, 2).get("query") or {}, video, sa)
+        except RuntimeError as e:
+            if "busy" not in str(e):
+                raise
+            _busy[0] = time.time() + 300
+            log("Пошук Wikimedia перевантажений, беру фото з її категорій.")
+    return categories(query, video, get, stopped, sa)
+
+
+def categories(query, video, get, stopped, sa=False):
+    """«Otto Hahn nuclear ship» -> категорії, що починаються з «Otto Hahn», -> файли, найближчі до запиту."""
+    words = re.sub(r"[^\w\s().,'-]", " ", query).split()
+    low, found = {w.lower() for w in words}, []
+
+    def ask(**kw):
+        url = f"{COMMONS}/w/api.php?{_q(action='query', format='json', **kw)}"
+        if url not in _memo:
+            _memo[url] = wiki(url, get, stopped).get("query") or {}
+        return _memo[url]
+    for n in range(len(words), 0, -1):
+        prefix = " ".join(words[:n])
+        if n == 1 and len(prefix) < 5:
+            break
+        names = [c["*"] for c in ask(list="allcategories", acprefix=prefix[0].upper() + prefix[1:], acmin=2, aclimit=20).get("allcategories", [])]
+        if names:
+            match = lambda t: sum(w.rstrip("s") in t.lower() for w in low)
+            top = max(match(t) for t in names)
+            for name in sorted(names, key=lambda t: (-match(t), len(t)))[:3]:
+                if found and match(name) < top:  # «Otto Hahn (ship)» краща за «Otto Hahn (painter)»
+                    break
+                pages = ask(generator="categorymembers", gcmtype="file", gcmlimit=40, gcmtitle="Category:" + name, **INFO[video])
+                found += _files(pages, video, sa)
+            found = list({f["id"]: f for f in found}.values())
+            return sorted(found, key=lambda f: -match(f["name"]))
+    return []
+
+
+def _files(query, video, sa=False):
+    pages = query.get("pages") or {}
     out = []
     for v in sorted(pages.values(), key=lambda v: v.get("index", 0)):
         info = (v.get("videoinfo") or v.get("imageinfo") or [{}])[0]
         meta = {k: re.sub(r"<[^>]+>", "", str(x.get("value", ""))).strip() for k, x in (info.get("extmetadata") or {}).items() if isinstance(x, dict)}
         lic = meta.get("LicenseShortName", "")
-        if not re.match(FREE, lic) or not info.get("thumburl"):
+        if not re.match(FREE_SA if sa else FREE, lic) or not info.get("thumburl"):
             continue
         item = {"id": f"commons-{v['pageid']}", "source": "Wikimedia Commons", "page": info.get("descriptionurl", ""), "name": re.sub(r"^File:|\.\w+$", "", v.get("title", ""))[:140],
                 "author": f"{re.sub(chr(10), ' ', meta.get('Artist', ''))[:80].strip() or 'автор невідомий'} ({lic})"}
@@ -140,13 +191,15 @@ def search(queries, video, keys, log, stopped, portrait=False, most=8, used=()):
             lists = []
             for fn, key in sources:
                 try:
-                    lists.append(fn(q, kind, get, **({"key": key, "portrait": portrait} if key else {"stopped": stopped})))
+                    lists.append(fn(q, kind, get, **({"key": key, "portrait": portrait} if key else {"stopped": stopped, "log": log, "sa": bool(keys.get("by_sa"))})))
                     answered += 1
                 except MediaError:
                     raise
                 except Exception as e:
                     code = getattr(e, "code", None)
                     log(f"⚠️ {fn.__name__.title()}: " + ("перевірте ключ" if code in (400, 401, 403) and key else "забагато запитів, пропускаю" if code == 429 else str(e)[:120]))
+            for items in lists:  # використані не займають місця в черзі
+                items[:] = [x for x in items if x["id"] not in seen]
             for row in range(6):
                 for items in lists:
                     if row < len(items) and items[row]["id"] not in seen and items[row].get("thumb") and len(found) < most:

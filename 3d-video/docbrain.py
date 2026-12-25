@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from brain import FORMATS, Brain, list_, obj, text_
 from brain import CLEAR
-from style import WORDS_PER_SECOND, robotic
+from style import pace, robotic
 
 EYE = "sonnet"  # вибір фото: багато простих запитів, тому економніша модель
 GRAPHICS = ["none", "place", "stat", "timeline", "chips", "compare", "list", "quote"]
@@ -33,7 +33,7 @@ class DocBrain(Brain):
     def write_doc(self, topic, lang, language, minutes, fmt, notes, stage, draft, save, all3d=False):
         """draft: уже зроблене раніше. save() викликається після кожного кроку, тому перерва нічого не губить."""
         n = max(2, min(8, round(minutes / 2.8))) if all3d else max(3, min(12, round(minutes / 1.6)))
-        words = round(minutes * 60 * WORDS_PER_SECOND / n)
+        words = round(minutes * 60 * pace(lang) / n)
         shape = ALLOWED.get(fmt, ALLOWED["free"])[1]
         in_3d = ALL_3D + (DAY_3D if fmt == "day" else "")
         if "outline" not in draft:
@@ -117,7 +117,7 @@ Verified facts for this chapter, the only ones you may state as fact:
         self.log(f"Хуманайзер: зауважень було {sum(p['style_before'] for p in parts)}, лишилося {sum(len(p['style_left']) for p in parts)}.")
         return {"mode": "doc", "topic": topic, "lang": lang, "titles": o["titles"][:3], "plot": o["plot"], "description": o["description"], "script": script, "sources": sources,
                 "facts": "\n".join(p["facts"] for p in parts), "style_left": [x for p in parts for x in p["style_left"]][:20], "checks": [c for p in parts for c in p["checks"]],
-                "mechanism": o["mechanism"], "words": count, "seconds": round(count / WORDS_PER_SECOND)}
+                "mechanism": o["mechanism"], "words": count, "seconds": round(count / pace(lang))}
 
     # ---------- кадри ----------
     def plan_shots(self, title, chapter, shots, language, look, seconds3d=0):

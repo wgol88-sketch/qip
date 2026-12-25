@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from docbrain import ALLOWED
+from style import PACE
 from brain import FORMATS, MODELS, BrainError, find_claude, plain_env
 from studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, Studio, VideoError
 
@@ -104,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
             if path == "/api/info":
                 return self._json({"voices": studio.voices(), "langs": {k: v[0] for k, v in LANGS.items()}, "aspects": list(SIZES), "models": MODELS,
-                                   "formats": {k: v[0] for k, v in FORMATS.items()}, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
+                                   "formats": {k: v[0] for k, v in FORMATS.items()}, "pace": PACE, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
                                    "keys": sorted(studio.keys())})
             if path == "/api/claude":
                 return self._json(claude_status())

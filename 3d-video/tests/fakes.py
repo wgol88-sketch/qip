@@ -4,6 +4,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 MLX = {
     "mlx_audio/__init__.py": "", "mlx_audio/tts/__init__.py": "", "mlx_audio/stt/__init__.py": "",
@@ -155,7 +156,7 @@ class Media(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if self.path.startswith("/w/api.php"):
-            video = "filetype%3Avideo" in self.path
+            video = "prop=videoinfo" in self.path
             ext = lambda lic: {"LicenseShortName": {"value": lic}, "Artist": {"value": "<b>US Navy</b>"}}
             pages = {}
             for i in range(4 if n > 2 else 0):
@@ -163,7 +164,11 @@ class Media(BaseHTTPRequestHandler):
                 if video:
                     info.update(duration=4, derivatives=[{"width": 640, "height": 480, "src": f"{base}/f/v.webm", "type": "video/webm"}])
                 pages[str(i)] = {"pageid": n * 10 + i, "index": i, "title": f"File:Ship {n}{i}.jpg", ("videoinfo" if video else "imageinfo"): [info]}
-            data, kind = json.dumps({"query": {"pages": pages}} if n > 2 else {"error": {"code": "cirrussearch-too-busy-error"}}).encode(), "application/json"
+            if "allcategories" in self.path:
+                pages, names = {}, [{"*": parse_qs(self.path)["acprefix"][0]}]
+            else:
+                names = []
+            data, kind = json.dumps({"query": {"pages": pages, "allcategories": names}} if n > 2 else {"error": {"code": "cirrussearch-too-busy-error"}}).encode(), "application/json"
         elif self.path.endswith(".webm"):
             data, kind = (Path(self.root) / "v.webm").read_bytes(), "video/webm"
         else:

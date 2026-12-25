@@ -245,14 +245,33 @@ class Kit(unittest.TestCase):
         old, media.http, media.PAUSE = (media.http, media.PAUSE), busy, 0
         try:
             with self.assertRaises(media.MediaError):
-                media.search(["ship"], False, {}, lambda t: None, lambda: False)
+                media.search(["aircraft carrier"], False, {}, lambda t: None, lambda: False)
         finally:
             media.http, media.PAUSE = old
+            media._busy[0] = 0
 
     def test_german_sentences(self):
         from studio import split_sentences
         self.assertEqual(split_sentences("Am 7. Dezember 1941 sank sie. Das Schiff wog ca. 32.600 Tonnen, z. B. mehr als andere. Der 2. Weltkrieg begann. Es waren nur 12. Dann kam Dr. Müller. Wilhelm II. war dort."),
                          ["Am 7. Dezember 1941 sank sie.", "Das Schiff wog ca. 32.600 Tonnen, z. B. mehr als andere.", "Der 2. Weltkrieg begann.", "Es waren nur 12.", "Dann kam Dr. Müller.", "Wilhelm II. war dort."])
+
+    def test_pace(self):
+        """Темп голосу запам'ятовується, і наступний сценарій має потрібну довжину."""
+        import docstudio
+        import studio
+        import style
+        old, home = dict(style.PACE), studio.VIDEO_DIR
+        with tempfile.TemporaryDirectory() as tmp:
+            studio.VIDEO_DIR = Path(tmp)
+            try:
+                docstudio.DocMixin().learn_pace("de", 2218, 1388)
+                style.PACE["de"] = 9
+                docstudio.DocMixin.load_pace()
+                self.assertEqual(style.pace("de"), 1.6)
+            finally:
+                studio.VIDEO_DIR = home
+                style.PACE.clear()
+                style.PACE.update(old)
 
     def test_cut_scenes(self):
         from docstudio import cut_scenes
@@ -262,6 +281,34 @@ class Kit(unittest.TestCase):
             self.assertEqual([k for a, b in cuts for k in range(a, b + 1)], list(range(n)))
             self.assertTrue(all(sum(s["length"] for s in shots[a:b + 1]) <= 60 for a, b in cuts))
             self.assertTrue(len(cuts) == 1 or min(sum(s["length"] for s in shots[a:b + 1]) for a, b in cuts) > 8, cuts)
+
+    def test_categories(self):
+        """Пошук перевантажений: фото беруться з категорії судна, а не вченого; CC BY-SA лише з дозволу."""
+        import media
+        asked = []
+
+        def file(i, name, lic):
+            return {"pageid": i, "title": f"File:{name}.jpg", "imageinfo": [{"width": 1500, "height": 1000, "mime": "image/jpeg", "thumburl": "https://x/1920px-a.jpg", "extmetadata": {"LicenseShortName": {"value": lic}}}]}
+
+        def http(url, *a):
+            asked.append(url)
+            if "generator=search" in url:
+                return b'{"error": {"code": "cirrussearch-too-busy-error"}}'
+            if "allcategories" in url:
+                names = ["Otto Hahn (painter)", "Otto Hahn (ship, 1968)"] if "acprefix=Otto+Hahn&" in url else []
+                return json.dumps({"query": {"allcategories": [{"*": n} for n in names]}}).encode()
+            assert "ship" in url, url
+            return json.dumps({"query": {"pages": {"1": file(1, "At sea", "CC BY 3.0"), "2": file(2, "Bow", "CC BY-SA 3.0 de")}}}).encode()
+        old, media.http, media.PAUSE = (media.http, media.PAUSE), http, 0
+        try:
+            find = lambda keys: [x["name"] for x in media.search(["Otto Hahn nuclear ship"], False, keys, lambda t: None, lambda: False)]
+            self.assertEqual(find({}), ["At sea"])
+            self.assertEqual(sorted(find({"by_sa": "1"})), ["At sea", "Bow"])
+            self.assertEqual(sum("generator=search" in u for u in asked), 2, "перевантажений пошук більше не чіпаємо")
+        finally:
+            media.http, media.PAUSE = old
+            media._busy[0] = 0
+            media._memo.clear()
 
     def test_pick_runs(self):
         from docstudio import pick_runs

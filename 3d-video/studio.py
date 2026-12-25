@@ -99,6 +99,7 @@ class Studio(DocMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
+        self.load_pace()
         self.job = {"running": False, "project": None, "stage": "", "done": 0, "total": 0, "log": [], "error": ""}
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
