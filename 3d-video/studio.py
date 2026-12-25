@@ -11,7 +11,8 @@ import time
 import uuid
 from pathlib import Path
 
-from brain import MODELS, Brain
+from brain import MODELS, Brain, BrainError
+from docstudio import DocMixin
 from sound import write_bed
 from tts_worker import RATE, read_wav, write_wav
 
@@ -102,7 +103,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio:
+class Studio(DocMixin):
     def __init__(self):
         self.job = {"running": False, "project": None, "stage": "", "done": 0, "total": 0, "log": [], "error": ""}
         self.lock = threading.RLock()
@@ -137,6 +138,8 @@ class Studio:
         for f in (VIDEO_DIR / "projects").glob("*/project.json"):
             try:
                 p = json.loads(f.read_text(encoding="utf-8"))
+                if p.get("parent"):
+                    continue
                 out.append({k: p.get(k) for k in ("id", "title", "created", "video", "aspect")})
             except Exception:
                 continue
@@ -262,13 +265,16 @@ class Studio:
             Path(upload).unlink(missing_ok=True)
 
     # --- голос
-    def narrate(self, p):
-        d, v = self.dir(p["id"]), dict(p["voice"])
+    def speak(self, p, sentences, folder, label):
+        v = dict(p["voice"])
         if v["kind"] != "say" and not LANGS[p["lang"]][1]:
             raise VideoError("Qwen3-TTS не підтримує українську. Оберіть голос Lesya.")
         v["style"] = p.get("voice_style", "")
-        res = self.worker({"mode": "speak", "sentences": p["sentences"], "voice": v, "lang": p["lang"],
-                           "language": LANGS[p["lang"]][1], "out": str(d)}, "Озвучую текст")["sentences"]
+        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+
+    def narrate(self, p):
+        d = self.dir(p["id"])
+        res = self.speak(p, p["sentences"], d, "Озвучую текст")
         import numpy as np
         t, chunks, words, lines = LEAD, [np.zeros(int(LEAD * RATE), np.float32)], [], []
         for r in res:
@@ -302,7 +308,7 @@ class Studio:
         for i, g in enumerate(groups):
             end = groups[i + 1][0]["s"] if i + 1 < len(groups) else p["duration"]
             caps.append({"s": g[0]["s"], "e": min(end, g[-1]["e"] + 0.5), "words": g})
-        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps}
+        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps, "insert": bool(p.get("parent"))}
 
     # --- 3D-сцена
     def renderer(self, *args):
@@ -362,23 +368,15 @@ class Studio:
         shutil.rmtree(work, ignore_errors=True)
 
     # --- рендер і монтаж
-    def render(self, p):
-        d = self.dir(p["id"])
-        frames, tl = d / "frames", json.dumps(self.timeline(p), ensure_ascii=False)
-        (d / "timeline.json").write_text(tl, encoding="utf-8")
-        kit = b"".join(f.read_bytes() for f in sorted((BASE_DIR / "kit").glob("*.js")))
-        key = hashlib.sha256((d / "scene.js").read_bytes() + tl.encode() + kit).hexdigest()
-        if not (frames / "key").exists() or (frames / "key").read_text() != key:
-            shutil.rmtree(frames, ignore_errors=True)
-            frames.mkdir()
-            (frames / "key").write_text(key)
-        total, n = round(p["duration"] * FPS), max(1, min(WORKERS, os.cpu_count() or 1))
-        self.stage("Рендерю кадри", len(list(frames.glob("*.jpg"))), total)
-        self.pool = [self.renderer("frames", d, i, n) for i in range(n)]
+    def workers(self, label, mode, folder, count, total):
+        """Кілька процесів рендера одразу. count() каже, скільки вже готово."""
+        n = max(1, min(WORKERS, os.cpu_count() or 1))
+        self.stage(label, count(), total)
+        self.pool = [self.renderer(mode, folder, i, n) for i in range(n)]
         try:
             while any(x.poll() is None for x in self.pool):
                 time.sleep(.5)
-                self.stage("Рендерю кадри", len(list(frames.glob("*.jpg"))), total)
+                self.stage(label, count(), total)
                 if any(x.poll() for x in self.pool):
                     break
             bad = next((x for x in self.pool if x.poll()), None)
@@ -389,13 +387,28 @@ class Studio:
                 if x.poll() is None:
                     x.terminate()
                 x.wait()
-        missing = total - len(list(frames.glob("*.jpg")))
-        if missing > 0:
-            raise VideoError(f"Рендер не доробив кадрів: {missing}. Натисніть «Продовжити».")
+        if count() < total:
+            raise VideoError(f"Рендер доробив не все: {count()} з {total}. Натисніть «Продовжити».")
 
-        self.stage("Звук і монтаж")
-        write_bed(d / "bed.wav", p["duration"], p.get("sounds", []), music=not p.get("music"))
-        inputs = ["-framerate", FPS, "-i", frames / "%05d.jpg", "-i", d / "voice.wav", "-i", d / "bed.wav"]
+    def frames(self, p):
+        d = self.dir(p["id"])
+        frames, tl = d / "frames", json.dumps(self.timeline(p), ensure_ascii=False)
+        (d / "timeline.json").write_text(tl, encoding="utf-8")
+        kit = b"".join(f.read_bytes() for f in sorted((BASE_DIR / "kit").glob("*.js")))
+        key = hashlib.sha256((d / "scene.js").read_bytes() + tl.encode() + kit).hexdigest()
+        if not (frames / "key").exists() or (frames / "key").read_text() != key:
+            shutil.rmtree(frames, ignore_errors=True)
+            frames.mkdir()
+            (frames / "key").write_text(key)
+        total = round(p["duration"] * FPS)
+        self.workers("Рендерю кадри", "frames", d, lambda: len(list(frames.glob("*.jpg"))), total)
+        return frames, total
+
+    def soundtrack(self, p, sounds):
+        """Входи ffmpeg і фільтр: голос, фон, звуки. Відео має бути входом 0."""
+        d = self.dir(p["id"])
+        write_bed(d / "bed.wav", p["duration"], sounds, music=not p.get("music"))
+        inputs = ["-i", d / "voice.wav", "-i", d / "bed.wav"]
         fc = ["[1:a]aresample=48000,asplit=2[a][key]"]
         if p.get("music"):
             inputs += ["-stream_loop", -1, "-i", d / p["music"]]
@@ -404,12 +417,22 @@ class Studio:
             fc.append("[2:a]anull[m0]")
         fc.append("[m0][key]sidechaincompress=threshold=0.04:ratio=3:attack=20:release=350[m]")
         fc.append("[a][m]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a1]")
-        ffmpeg(*inputs, "-filter_complex", ";".join(fc), "-map", "0:v", "-map", "[a1]", "-frames:v", total, "-t", f"{total / FPS:.3f}",
+        return inputs, ";".join(fc)
+
+    def subtitles(self, p, words):
+        (self.dir(p["id"]) / "subtitles.srt").write_text("\n".join(f"{i + 1}\n{srt_time(g[0]['s'])} --> {srt_time(g[-1]['e'])}\n{' '.join(w['w'] for w in g)}\n"
+                                                   for i, g in enumerate(caption_groups(words, 9, 48))), encoding="utf-8")
+
+    def render(self, p):
+        d = self.dir(p["id"])
+        frames, total = self.frames(p)
+        self.stage("Звук і монтаж")
+        inputs, graph = self.soundtrack(p, p.get("sounds", []))
+        ffmpeg("-framerate", FPS, "-i", frames / "%05d.jpg", *inputs, "-filter_complex", graph, "-map", "0:v", "-map", "[a1]", "-frames:v", total, "-t", f"{total / FPS:.3f}",
                "-c:v", "libx264", "-preset", "medium", "-crf", 18, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                "-movflags", "+faststart", d / "video.part.mp4")
         (d / "video.part.mp4").replace(d / "video.mp4")
-        (d / "subtitles.srt").write_text("\n".join(f"{i + 1}\n{srt_time(g[0]['s'])} --> {srt_time(g[-1]['e'])}\n{' '.join(w['w'] for w in g)}\n"
-                                                   for i, g in enumerate(caption_groups(p["words"], 9, 48))), encoding="utf-8")
+        self.subtitles(p, p["words"])
         about = [p["title"], "", p.get("description", "")]
         if p.get("sources"):
             about += ["", "Джерела:"] + [f"{x['title']}: {x['url']}" for x in p["sources"]]
@@ -423,6 +446,8 @@ class Studio:
     # --- дії
     def run_all(self, p):
         """Кожен крок зберігається, тому «Продовжити» починає з місця зупинки."""
+        if p.get("mode") == "doc":
+            return self.run_doc(p)
         if "words" not in p:
             self.narrate(p)
         if not p.get("ready"):
@@ -431,6 +456,8 @@ class Studio:
 
     def write_script(self, body):
         lang = body["lang"]
+        if body.get("mode") == "doc":
+            return self.write_long(body)
         s = self.brain(body.get("model")).write_script(body["topic"].strip()[:500], lang, LANGS[lang][0], body["seconds"], body.get("format"),
                                                        (body.get("notes") or "").strip()[:1000], self.stage)
         VIDEO_DIR.mkdir(parents=True, exist_ok=True)
@@ -442,7 +469,8 @@ class Studio:
             raise VideoError("Напишіть тему.")
         if body.get("lang") not in LANGS:
             raise VideoError("Оберіть мову.")
-        self.start(None, self.write_script, {**body, "seconds": max(20, min(int(body.get("seconds") or 60), 180))})
+        top = 1200 if body.get("mode") == "doc" else 180
+        self.start(None, self.write_script, {**body, "seconds": max(20, min(int(body.get("seconds") or 60), top))})
 
     def last_script(self):
         try:
@@ -451,6 +479,8 @@ class Studio:
             return None
 
     def create(self, body):
+        if body.get("mode") == "doc":
+            return self.create_doc(body)
         text, lang = (body.get("text") or "").strip(), body.get("lang") if body.get("lang") in LANGS else "en"
         sentences = split_sentences(text)
         if not sentences:
@@ -487,8 +517,8 @@ class Studio:
 
         def go():
             self.scene(p, wish, None if shot is None else int(shot))
-            return self.render(p)
-        self.start(p["id"], go)
+            return self.montage(self.load(p["parent"])) if p.get("parent") else self.render(p)
+        self.start(p.get("parent") or p["id"], go)
 
     def undo(self, pid):
         p, d = self.load(pid), self.dir(pid)
@@ -500,11 +530,13 @@ class Studio:
             now, before = a.read_text(encoding="utf-8"), b.read_text(encoding="utf-8")
             a.write_text(before, encoding="utf-8")
             b.write_text(now, encoding="utf-8")
-            return self.render(p)
-        self.start(pid, go)
+            return self.montage(self.load(p["parent"])) if p.get("parent") else self.render(p)
+        self.start(p.get("parent") or pid, go)
 
     def view(self, pid):
         p, d = self.load(pid), self.dir(pid)
+        if p.get("mode") == "doc":
+            return self.view_doc(p)
         for k in ("words", "voice", "facts", "sounds"):
             p.pop(k, None)
         p["stills"] = sorted(f.name for f in d.glob("still-*.jpg"))
@@ -513,7 +545,7 @@ class Studio:
 
     def save_upload(self, name, stream, length):
         ext = Path(name).suffix.lower()
-        if ext not in (".mp3", ".wav", ".m4a", ".aac"):
+        if ext not in (".mp3", ".wav", ".m4a", ".aac", ".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp"):
             raise VideoError("Такий тип файлу не підтримується.")
         if length > 500 * 1024 * 1024:
             raise VideoError("Файл завеликий: до 500 МБ.")
@@ -530,5 +562,5 @@ class Studio:
 
     def file(self, pid, name):
         """Лише готові файли всередині папки проєкту."""
-        f = self.dir(pid) / Path(name).name
-        return f if f.suffix.lower() in (".mp4", ".jpg", ".srt", ".txt") and f.is_file() else None
+        f = self.dir(pid) / ("media" if name.startswith("media/") else "") / Path(name).name
+        return f if f.suffix.lower() in (".mp4", ".webm", ".jpg", ".srt", ".txt") and f.is_file() else None

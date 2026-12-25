@@ -2,6 +2,7 @@
 
 python render.py check  <папка>                       -> check.json, sheet-*.jpg
 python render.py frames <папка> <воркер> <воркерів>    -> frames/NNNNN.jpg
+python render.py doc    <папка> <воркер> <воркерів>    -> segs/*.mp4 за списком doc.json
 У папці мають бути scene.js і timeline.json.
 """
 import base64
@@ -9,6 +10,8 @@ import http.server
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 from functools import partial
@@ -18,7 +21,7 @@ from urllib.parse import unquote
 KIT = Path(__file__).resolve().parent / "kit"
 FPS = 30
 SHEET = 12  # кадрів на одному аркуші для перевірки
-TYPES = {".html": "text/html", ".js": "text/javascript", ".woff2": "font/woff2"}
+TYPES = {".html": "text/html", ".js": "text/javascript", ".woff2": "font/woff2", ".jpg": "image/jpeg"}
 
 
 class Files(http.server.BaseHTTPRequestHandler):
@@ -33,8 +36,9 @@ class Files(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = unquote(self.path.split("?")[0]).lstrip("/")
-        f = self.folder / "scene.js" if name == "scene.js" else (KIT / name).resolve()
-        ok = f.is_file() and (name == "scene.js" or KIT in f.parents)
+        own = name == "scene.js" or name.startswith(("media/", "segs/"))
+        f = (self.folder / name if own else KIT / name).resolve()
+        ok = f.is_file() and (self.folder.resolve() if own else KIT) in f.parents
         body = f.read_bytes() if ok else b""
         self.send_response(200 if ok else 404)
         self.send_header("Content-Type", TYPES.get(f.suffix, "text/plain") + "; charset=utf-8")
@@ -58,13 +62,11 @@ def launch(p):
     raise RuntimeError(f"Не вдалося запустити браузер для рендера. Встановіть Google Chrome. ({str(last)[:200]})")
 
 
-class Stage:
-    def __init__(self, folder, scale=1.0):
+class Page:
+    """Сторінка в прихованому браузері, відрізана від інтернету."""
+
+    def __init__(self, folder, name):
         from playwright.sync_api import sync_playwright
-        folder = Path(folder)
-        self.tl = json.loads((folder / "timeline.json").read_text(encoding="utf-8"))
-        if scale != 1:
-            self.tl["width"], self.tl["height"] = (round(self.tl[k] * scale / 2) * 2 for k in ("width", "height"))
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Files, folder))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         root = f"http://127.0.0.1:{self.server.server_address[1]}/"
@@ -74,17 +76,26 @@ class Stage:
         self.page.set_default_timeout(90000)
         # код сцени написав ШІ, тому інтернет для нього закритий
         self.page.route("**/*", lambda r: r.continue_() if r.request.url.startswith((root, "data:", "blob:")) else r.abort())
-        self.page.goto(root + "stage.html")
+        self.page.goto(root + name)
         self.page.wait_for_function("() => !!window.boot")
-        self.page.evaluate("tl => window.boot('/scene.js', tl)", self.tl)
-
-    def frame(self, t, quality=.94):
-        return base64.b64decode(self.page.evaluate("([t, q]) => window.renderAt(t, q)", [t, quality]).split(",")[1])
 
     def close(self):
         self.browser.close()
         self.play.stop()
         self.server.shutdown()
+
+
+class Stage(Page):
+    def __init__(self, folder, scale=1.0):
+        folder = Path(folder)
+        self.tl = json.loads((folder / "timeline.json").read_text(encoding="utf-8"))
+        if scale != 1:
+            self.tl["width"], self.tl["height"] = (round(self.tl[k] * scale / 2) * 2 for k in ("width", "height"))
+        super().__init__(folder, "stage.html")
+        self.page.evaluate("tl => window.boot('/scene.js', tl)", self.tl)
+
+    def frame(self, t, quality=.94):
+        return base64.b64decode(self.page.evaluate("([t, q]) => window.renderAt(t, q)", [t, quality]).split(",")[1])
 
 
 def error_text(e):
@@ -148,9 +159,68 @@ def frames(folder, worker, workers):
     stage.close()
 
 
+def doc(folder, worker, workers):
+    """Кожен кадр документального відео стає окремим відрізком, тому заміна одного фото не перероблює все."""
+    folder = Path(folder)
+    job = json.loads((folder / "doc.json").read_text(encoding="utf-8"))
+    w, h, page = job["width"], job["height"], None
+    enc = ["-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-video_track_timescale", "15360", "-f", "mp4"]
+    run = lambda *a: subprocess.run([job["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y", *map(str, a)], check=True, capture_output=True)
+    for s in job["shots"][worker::workers]:
+        if (folder / "segs" / s["out"]).exists():
+            continue
+        final, n = folder / "segs" / s["out"], s["frames"]
+        part = final.with_suffix(".part")
+        grab, src = None, folder / "media" / s["file"] if s.get("file") else None
+        try:
+            if s.get("inserted"):  # готові кадри 3D-сцени
+                run("-framerate", FPS, "-i", folder.parent / s["inserted"] / "frames" / "%05d.jpg", "-frames:v", n, *enc, part)
+                os.replace(part, final)
+                continue
+            if s["video"]:
+                length, need = s.get("duration") or 0, n / FPS
+                slow = min(1.6, max(1, need / length)) if length else 1
+                at = max(0, min((length - need) * .3, 8)) if length > need else 0
+                look = f"setpts={slow:.3f}*PTS,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={FPS},setsar=1,format=yuv420p"
+                source = ["-stream_loop", 3, "-ss", f"{at:.2f}", "-i", src]
+                if not (s.get("graphic") or s.get("chapter") or s.get("captions") or s.get("fade")):
+                    run(*source, "-vf", look, "-frames:v", n, *enc, part)
+                    os.replace(part, final)
+                    continue
+                grab = folder / "segs" / f"tmp-{worker}"
+                shutil.rmtree(grab, ignore_errors=True)
+                grab.mkdir()
+                run(*source, "-vf", look, "-frames:v", n, "-q:v", 2, grab / "%05d.jpg")
+            if page is None:
+                page = Page(folder, "doc.html")
+                page.page.evaluate("([w, h]) => window.boot(w, h)", [w, h])
+            got = sorted(grab.glob("*.jpg")) if grab else []
+            if grab and not got:
+                raise RuntimeError(f"Відео {s['file']} не читається.")
+            url = lambda k: f"/segs/{grab.name}/{got[min(k, len(got) - 1)].name}"
+            page.page.evaluate("s => window.load(s)", {**s, "fps": FPS, "src": url(0) if grab else f"/media/{s['file']}" if src else None})
+            pipe = subprocess.Popen([job["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(FPS), "-i", "-",
+                                     *enc, str(part)], stdin=subprocess.PIPE)
+            for k in range(0, n, 15):
+                for data in page.page.evaluate("async jobs => { const r = []; for (const [n, u] of jobs) r.push(await window.frame(n, u)); return r; }",
+                                               [[f, url(f) if grab else None] for f in range(k, min(n, k + 15))]):
+                    pipe.stdin.write(base64.b64decode(data.split(",")[1]))
+            pipe.stdin.close()
+            if pipe.wait():
+                raise RuntimeError("ffmpeg не зберіг відрізок відео.")
+            os.replace(part, final)
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(f"{s.get('file') or s['out']}: {e.stderr.decode(errors='replace')[-300:]}")
+        finally:
+            if grab:
+                shutil.rmtree(grab, ignore_errors=True)
+    if page:
+        page.close()
+
+
 if __name__ == "__main__":
     try:
-        check(sys.argv[2]) if sys.argv[1] == "check" else frames(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        check(sys.argv[2]) if sys.argv[1] == "check" else {"frames": frames, "doc": doc}[sys.argv[1]](sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
     except Exception as e:
         print(error_text(e), file=sys.stderr)
         sys.exit(1)

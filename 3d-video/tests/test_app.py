@@ -16,16 +16,17 @@ import fakes  # noqa: E402
 from sound import effect  # noqa: E402
 from studio import ffmpeg_exe  # noqa: E402
 
-PORT = 8766
+class App(unittest.TestCase):
+    PORT = 0
 
-
-class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if cls is App:
+            raise unittest.SkipTest("спільна основа")
         cls.tmp = Path(tempfile.mkdtemp())
         fakes.make_mlx(cls.tmp / "lib")
         env = {**os.environ, "HOME": str(cls.tmp), "PYTHONPATH": f"{cls.tmp / 'lib'}:{ROOT}", "FAKE_STATE": str(cls.tmp / "state"), "VIDEO3D_NO_WINDOW": "1",
-               "VIDEO3D_PORT": str(PORT), "VIDEO3D_HOME": str(cls.tmp / "video"), "VIDEO3D_VOICES": str(cls.tmp / "voices"), **fakes.make_claude(cls.tmp)}
+               "VIDEO3D_PORT": str(cls.PORT), "VIDEO3D_HOME": str(cls.tmp / "video"), "VIDEO3D_VOICES": str(cls.tmp / "voices"), **fakes.make_claude(cls.tmp), **fakes.make_media(cls.tmp, ffmpeg_exe())}
         cls.app = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env, stdout=subprocess.DEVNULL)
         for _ in range(50):
             try:
@@ -36,12 +37,14 @@ class EndToEnd(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        if cls is App:
+            return
         cls.app.terminate()
         cls.app.wait()
 
     @classmethod
     def call(cls, path, body=None, headers=None):
-        r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", None if body is None else json.dumps(body).encode(), headers or {})
+        r = urllib.request.Request(f"http://127.0.0.1:{cls.PORT}{path}", None if body is None else json.dumps(body).encode(), headers or {})
         with urllib.request.urlopen(r, timeout=60) as f:
             return json.loads(f.read())
 
@@ -55,6 +58,9 @@ class EndToEnd(unittest.TestCase):
 
     def probe(self, f, what):
         return subprocess.run(["ffprobe", "-v", "error", "-show_entries", what, "-of", "csv=p=0:nk=1", str(f)], capture_output=True, text=True).stdout.replace(",\n", "\n").split()
+
+class EndToEnd(App):
+    PORT = 8766
 
     def test_topic_to_video(self):
         self.assertEqual(self.call("/api/claude"), {"installed": True, "signed": True})
@@ -111,6 +117,58 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(e.exception.code, 403)
 
 
+class Documentary(App):
+    PORT = 8767
+
+    def test_long_video(self):
+        limit = self.tmp / "state.limit"
+        limit.touch()
+        ask = {"mode": "doc", "topic": "Carrier", "lang": "en", "format": "day", "seconds": 300}
+        self.call("/api/script", ask)
+        self.assertIn("Ліміт", self.wait()["error"])
+        limit.unlink()
+        self.call("/api/script", ask)
+        s = self.wait()["result"]
+        said = (self.tmp / "state.claude").read_text().split("\n")
+        self.assertEqual((said.count("outline"), said.count("chapter")), (1, 3), "після ліміту продовжує, а не починає спочатку")
+        self.assertEqual(s["script"].count("# Part"), 3)
+        self.assertEqual([x["title"] for x in s["sources"]], ["Navy"])
+
+        pid = self.call("/api/create", {**s, "text": s["script"], "title": "Doc", "voice": "preset:Ryan", "captions": True, "insert3d": True, "aspect": "16:9"})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        d, p = self.tmp / "video" / "projects" / pid, self.call("/api/project?id=" + pid)
+        self.assertEqual(self.probe(d / "video.mp4", "stream=codec_name,width,height")[:2], ["h264,1920,1080", "aac"])
+        for stream in ("v", "a"):
+            n = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "stream=duration", "-of", "csv=p=0", str(d / "video.mp4")], capture_output=True, text=True).stdout
+            self.assertAlmostEqual(float(n.strip(",\n")), p["duration"], delta=.1)
+        self.assertEqual(sum(bool(x["insert"]) for x in p["shots"]), 3)
+        ids = [x["media"]["id"] for x in p["shots"] if x["media"]]
+        self.assertEqual(len(ids), len(set(ids)), "фото не повторюються")
+        self.assertFalse(any(i.endswith("3") for i in ids), "CC BY-SA відкинуто")
+        self.assertTrue(any(not x["media"]["photo"] for x in p["shots"] if x["media"]))
+        about = (d / "description.txt").read_text()
+        for part in ("00:00 Part 1", "US Navy (Public domain)", "https://navy.mil/x"):
+            self.assertIn(part, about)
+        self.assertEqual([x["id"] for x in self.call("/api/projects")], [pid], "3D-вставка не показується окремим відео")
+
+        # заміна одного кадру переробляє лише його
+        k = next(i for i, x in enumerate(p["shots"]) if x["media"] and x["media"]["photo"])
+        before = {f.name: f.stat().st_mtime_ns for f in (d / "segs").iterdir()}
+        self.call("/api/shot", {"id": pid, "shot": k, "action": "search", "query": "harbor"})
+        self.assertEqual(self.wait()["error"], "")
+        opt = self.call("/api/project?id=" + pid)["shots"][k]["options"][1]["id"]
+        self.call("/api/shot", {"id": pid, "shot": k, "action": "pick", "option": opt})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertTrue(self.call("/api/project?id=" + pid)["dirty"])
+        self.call("/api/resume", {"id": pid})
+        self.assertEqual(self.wait()["error"], "")
+        after = {f.name: f.stat().st_mtime_ns for f in (d / "segs").iterdir()}
+        self.assertEqual(len(set(after.items()) - set(before.items())), 1)
+        self.call("/api/keys", {"pexels_key": "secret"})
+        self.assertEqual((self.call("/api/info")["keys"], oct((self.tmp / "video" / "config.json").stat().st_mode)[-3:]), (["pexels_key"], "600"))
+
+
 class Kit(unittest.TestCase):
     def render(self, scene, lines=5):
         d = Path(tempfile.mkdtemp())
@@ -142,6 +200,28 @@ class Kit(unittest.TestCase):
         self.assertIn("не видно", " ".join(self.render(head + "{ view: { on: ['a'], fill: .3 }, glow: ['a'] }] }; }", 1)["issues"]))
         self.assertIn("потрібно рівно 2", self.render(head + "{ view: {} }] }; }", 2)["error"])
         self.assertIn("fetch", self.render(head + "{ view: {} }], apply() { fetchNothing(); } }; }", 1)["error"])
+
+    def test_silent_archive(self):
+        """Якщо сайти з фото не відповідають, програма зупиняється, а не збирає порожнє відео."""
+        import media
+        busy = lambda *a: b'{"error": {"code": "cirrussearch-too-busy-error"}}'
+        old, media.http, media.PAUSE = (media.http, media.PAUSE), busy, 0
+        try:
+            with self.assertRaises(media.MediaError):
+                media.search(["ship"], False, {}, lambda t: None, lambda: False)
+        finally:
+            media.http, media.PAUSE = old
+
+    def test_chapters(self):
+        from docstudio import parse_chapters, split_shots
+        from studio import split_sentences
+        c = parse_chapters("# One\nFirst here. Second here.\n\n# Two\nThird.", split_sentences)
+        self.assertEqual([(x["title"], len(x["sentences"])) for x in c], [("One", 2), ("Two", 1)])
+        long = parse_chapters("Five words are in here. " * 200, split_sentences)
+        self.assertEqual((sum(len(x["sentences"]) for x in long), len(long) > 1), (200, True))
+        for n in range(1, 80):
+            cuts = split_shots(" ".join(["слово"] * n))
+            self.assertTrue(sum(cuts) == n and all(x <= 13 for x in cuts) and (n < 4 or min(cuts) >= 4), cuts)
 
     def test_sounds(self):
         import numpy as np

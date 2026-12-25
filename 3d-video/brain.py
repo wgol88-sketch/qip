@@ -70,12 +70,12 @@ class Brain:
         self.log, self.stopped, self.workdir = log, stopped, Path(workdir)
         self.tokens = 0
 
-    def ask(self, system, prompt, schema=None, images=(), search=False, timeout=1500):
+    def ask(self, system, prompt, schema=None, images=(), search=False, timeout=1500, model=None):
         exe = find_claude()
         if not exe:
             raise BrainError("Не знайдено Claude Code. Встановіть його та увійдіть у свій акаунт: інструкція у вікні «Claude».")
         self.workdir.mkdir(parents=True, exist_ok=True)
-        cmd = [exe, "-p", "--model", self.model, "--system-prompt", system, "--no-session-persistence", "--safe-mode", "--strict-mcp-config",
+        cmd = [exe, "-p", "--model", model or self.model, "--system-prompt", system, "--no-session-persistence", "--safe-mode", "--strict-mcp-config",
                "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "WebSearch" if search else ""]
         if search:
             cmd += ["--allowedTools", "WebSearch"]
@@ -153,8 +153,7 @@ Prefer museums, archives, universities, patents, official bodies and original do
 List in `sources` only pages that you found by searching.""",
             obj(facts=list_(text_("one fact with the source name")), sources=list_(source)), search=True)
         facts = "\n".join(f"- {f}" for f in research["facts"])
-        known = {u.rstrip("/") for u in seen}
-        sources = [s for s in research["sources"] if s["url"].startswith("http") and (not known or s["url"].rstrip("/") in known)]
+        sources = self.real_sources(research["sources"], seen)
         if not sources:
             self.log("⚠️ Пошук не дав джерел. Перевірте факти самі.")
 
@@ -177,8 +176,24 @@ Length: about {words} words, never above {round(words * 1.1)}. Numbers as a narr
         text = draft["script"].strip()
 
         stage("Хуманайзер: прибираю машинний стиль")
+        text, before, left = self.humanize(writer, text, lang, words, facts)
+        self.log(f"Хуманайзер: зауважень було {before}, лишилося {left and len(left) or 0}.")
+
+        stage("Перевіряю факти")
+        text, checks = self.verify(text, facts)
+        return {"topic": topic, "lang": lang, "titles": draft["titles"][:3], "plot": draft["plot"], "description": draft["description"], "script": text,
+                "sources": sources, "facts": facts, "style_left": left, "checks": checks, "words": len(text.split()), "seconds": round(len(text.split()) / WORDS_PER_SECOND)}
+
+    @staticmethod
+    def real_sources(listed, seen):
+        """Лишає тільки сторінки, які справді були в результатах пошуку."""
+        known = {u.rstrip("/") for u in seen}
+        return [s for s in listed if s["url"].startswith("http") and (not known or s["url"].rstrip("/") in known)]
+
+    def humanize(self, writer, text, lang, words, facts, rounds=2):
+        """Повертає (текст, скільки було зауважень, що лишилося)."""
         before = robotic(text, lang)
-        for _ in range(2):
+        for _ in range(rounds):
             issues = robotic(text, lang)
             found = "\n".join("- " + i for i in issues) or "- none found automatically; judge by ear"
             new = self.ask(writer, f"""Edit this narration so it sounds like one particular person telling a story aloud, not like generated text.
@@ -200,10 +215,10 @@ Narration:
                 text = new
             if not robotic(text, lang):
                 break
-        left = robotic(text, lang)
-        self.log(f"Хуманайзер: зауважень було {len(before)}, лишилося {len(left)}.")
+        return text, len(before), robotic(text, lang)
 
-        stage("Перевіряю факти")
+    def verify(self, text, facts):
+        """Звіряє текст із фактами. Повертає (текст після правок, зауваження)."""
         check = self.ask("You are a strict fact checker.", f"""Compare the narration with the research notes. List every checkable claim that the notes do not support or that they contradict.
 Ignore opinions and obvious general knowledge. If a claim is wrong or unsupported and a small edit fixes it, give the corrected full narration in `fixed`, changing nothing else; otherwise repeat the narration there.
 
@@ -219,8 +234,7 @@ Narration:
         else:
             for c in checks:
                 c["fixed"] = ""
-        return {"topic": topic, "lang": lang, "titles": draft["titles"][:3], "plot": draft["plot"], "description": draft["description"], "script": text,
-                "sources": sources, "facts": facts, "style_left": left, "checks": checks, "words": len(text.split()), "seconds": round(len(text.split()) / WORDS_PER_SECOND)}
+        return text, checks
 
     # ---------- 3D-сцена ----------
     def system(self):

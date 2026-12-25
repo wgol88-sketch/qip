@@ -11,12 +11,13 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from docbrain import ALLOWED
 from brain import FORMATS, MODELS, BrainError, find_claude, plain_env
 from studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, Studio, VideoError
 
 APP_NAME = "3D-відео"
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
-MEDIA = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".wav": "audio/wav", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+MEDIA = {".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg", ".wav": "audio/wav", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 studio = Studio()
 
 
@@ -103,7 +104,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
             if path == "/api/info":
                 return self._json({"voices": studio.voices(), "langs": {k: v[0] for k, v in LANGS.items()}, "aspects": list(SIZES), "models": MODELS,
-                                   "formats": {k: v[0] for k, v in FORMATS.items()}})
+                                   "formats": {k: v[0] for k, v in FORMATS.items()}, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
+                                   "keys": sorted(studio.keys())})
             if path == "/api/claude":
                 return self._json(claude_status())
             if path == "/api/status":
@@ -146,6 +148,10 @@ class Handler(BaseHTTPRequestHandler):
             return studio.resume(body.get("id"))
         if path == "/api/change":
             return studio.change(body)
+        if path == "/api/shot":
+            return studio.edit_shot(body)
+        if path == "/api/keys":
+            return studio.save_keys(body)
         if path == "/api/undo":
             return studio.undo(body.get("id"))
         if path == "/api/stop":

@@ -1,0 +1,541 @@
+"""Документальний режим: довге відео зі справжніх фото й відео, інфографіки та 3D-вставок."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import media
+from brain import BrainError
+from docbrain import DocBrain
+from sound import write_bed  # noqa: F401  (потрібен студії)
+from tts_worker import RATE, read_wav, write_wav
+
+KEYS = ("pexels_key", "pixabay_key")
+CHAPTER_PAUSE = 0.8
+ROWS, COLS = 6, 6  # кадрів і кандидатів на одному аркуші для вибору
+
+
+def split_shots(sentence, most=13, least=4):
+    """Ділить довге речення на кадри по 4–13 слів, бажано на розділових знаках."""
+    words = sentence.split()
+    if len(words) <= most:
+        return [len(words)]
+    cuts, start = [], 0
+    while len(words) - start > most:
+        window = range(start + least, min(start + most, len(words) - least) + 1)
+        soft = [i for i in window if re.search(r"[,;:—–]$", words[i - 1]) or words[i - 1] in "—–-"]
+        middle = start + min(most, (len(words) - start) / 2)
+        cut = min(soft or window, key=lambda i: abs(i - middle))
+        cuts.append(cut - start)
+        start = cut
+    return cuts + [len(words) - start]
+
+
+def parse_chapters(text, split):
+    """Рядки «# Назва» починають розділ. Текст без назв ділиться на частини сам."""
+    chapters = []
+    for block in re.split(r"(?m)^(?=#\s*\S)", text.strip()):
+        m = re.match(r"#+\s*(.+)\n?", block)
+        body = split(block[m.end():] if m else block)
+        if body:
+            chapters.append({"title": m.group(1).strip()[:80] if m else "", "sentences": body})
+    out = []
+    for c in chapters:  # великий шматок без назв: частини приблизно по 250 слів, щоб перерва губила мало
+        part, n, first = [], 0, True
+        for s in c["sentences"]:
+            part.append(s)
+            n += len(s.split())
+            if n >= 420:
+                out.append({"title": c["title"] if first else "", "sentences": part})
+                part, n, first = [], 0, False
+        if part:
+            out.append({"title": c["title"] if first else "", "sentences": part})
+    return out
+
+
+def same_graphic(a, b):
+    return bool(a and b and a["type"] == b["type"] != "none" and a["title"] == b["title"] and [i["text"] for i in a["items"]] == [i["text"] for i in b["items"]])
+
+
+class DocMixin:
+    # --- ключі стоків
+    def config_file(self):
+        from studio import VIDEO_DIR
+        return VIDEO_DIR / "config.json"
+
+    def keys(self):
+        """Власні ключі, а якщо їх немає, то збережені в програмі «Відео з тексту»."""
+        out = {}
+        for f in (Path.home() / "Library/Application Support/FotoStudio/config.json", self.config_file()):
+            try:
+                out.update({k: v for k, v in json.loads(f.read_text(encoding="utf-8")).items() if k in KEYS and v})
+            except (OSError, ValueError):
+                continue
+        return out
+
+    def save_keys(self, body):
+        try:
+            cfg = json.loads(self.config_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        cfg.update({k: str(body[k]).strip() for k in KEYS if str(body.get(k) or "").strip()})
+        self.config_file().parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.config_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(cfg, f)
+
+    def doc_brain(self, model):
+        from studio import VIDEO_DIR
+        return DocBrain(model, self.log, self.cancelled.is_set, VIDEO_DIR / "tmp" / "claude")
+
+    # --- сценарій
+    def write_long(self, body):
+        from studio import LANGS, VIDEO_DIR
+        VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+        want = [body["topic"].strip()[:500], body["lang"], body["seconds"], body.get("format"), (body.get("notes") or "").strip()[:1000]]
+        f = VIDEO_DIR / "draft_doc.json"
+        try:
+            draft = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            draft = {}
+        if draft.get("want") != want:
+            draft = {"want": want}
+
+        def save():
+            with self.lock:
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(f)
+        s = self.doc_brain(body.get("model")).write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save)
+        (VIDEO_DIR / "last_script.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+        f.unlink(missing_ok=True)
+        return s
+
+    def create_doc(self, body):
+        from studio import LANGS, MODELS, SIZES, VIDEO_DIR, VideoError, split_sentences
+        text, lang = (body.get("text") or "").strip(), body.get("lang") if body.get("lang") in LANGS else "en"
+        chapters = parse_chapters(text, split_sentences)
+        if not chapters:
+            raise VideoError("Спершу потрібен сценарій.")
+        if len(text) > 30000:
+            raise VideoError("Текст задовгий: до 30 000 знаків, це приблизно 25 хвилин.")
+        with self.lock:
+            if self.job["running"]:
+                raise VideoError("Зачекайте: ще виконується попереднє завдання.")
+        p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "mode": "doc", "created": time.time(), "title": (body.get("title") or chapters[0]["sentences"][0]).strip()[:90],
+             "text": text, "lang": lang, "aspect": body.get("aspect") if body.get("aspect") in SIZES else "16:9", "voice": self.voice(body.get("voice")),
+             "voice_style": (body.get("voice_style") or "").strip()[:300], "model": body.get("model") if body.get("model") in MODELS else "opus",
+             "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
+             "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") else -1, "inserts": [],
+             "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
+        if body.get("insert3d") and not 0 <= p["mechanism"] < len(chapters):
+            p["mechanism"] = min(1, len(chapters) - 1)
+        (self.dir(p["id"]) / "media").mkdir(parents=True, exist_ok=True)
+        src = VIDEO_DIR / "tmp" / Path(body["music"]).name if body.get("music") else None
+        if src and src.is_file():
+            p["music"] = "music" + src.suffix
+            shutil.move(src, self.dir(p["id"]) / p["music"])
+        self.save(p)
+        self.start(p["id"], self.run_all, p)
+        return p["id"]
+
+    def run_doc(self, p):
+        if "shots" not in p:
+            self.narrate_doc(p)
+        if any("planned" not in c for c in p["chapters"]):
+            self.plan_doc(p)
+        for q in p["inserts"]:
+            if q["state"] == "todo":
+                self.build_insert(p, q)
+        self.pictures(p)
+        return self.montage(p)
+
+    # --- голос за розділами
+    def narrate_doc(self, p):
+        import numpy as np
+        d, n = self.dir(p["id"]), len(p["chapters"])
+        for i, c in enumerate(p["chapters"]):
+            if "words" in c:
+                continue
+            part = d / f"voice-{i:02}"
+            part.mkdir(exist_ok=True)
+            res = self.speak(p, c["sentences"], part, f"Озвучую розділ {i + 1} з {n}:")
+            t, chunks, c_words = 0.0, [], []
+            for r in res:
+                audio, _ = read_wav(part / r["file"])
+                peak = float(np.abs(audio).max()) if len(audio) else 0
+                chunks += [audio * (0.85 / peak) if peak else audio, np.zeros(int(.24 * RATE), np.float32)]
+                c_words += [{**w, "s": round(w["s"] + t, 3), "e": round(w["e"] + t, 3)} for w in r["words"]]
+                t += (len(chunks[-2]) + len(chunks[-1])) / RATE
+            write_wav(d / f"voice-{i:02}.wav", np.concatenate(chunks))
+            shutil.rmtree(part)
+            c["words"], c["length"] = c_words, t
+            self.save(p)
+        t, chunks, shots = 0.0, [], []
+        for i, c in enumerate(p["chapters"]):
+            pause = np.zeros(int((CHAPTER_PAUSE if i else .4) * RATE), np.float32)
+            audio, _ = read_wav(d / f"voice-{i:02}.wav")
+            chunks += [pause, audio]
+            c["start"] = round(t, 3)
+            t += len(pause) / RATE
+            for w in c["words"]:
+                w["s"], w["e"] = round(w["s"] + t, 3), round(w["e"] + t, 3)
+            k = 0
+            for s in c["sentences"]:
+                for n in split_shots(s):
+                    shots.append({"ch": i, "text": " ".join(w["w"] for w in c["words"][k:k + n]), "start": c["words"][k]["s"] if k else c["start"]})
+                    k += n
+            t += len(audio) / RATE
+        chunks.append(np.zeros(int(1.4 * RATE), np.float32))
+        write_wav(d / "voice.wav", np.concatenate(chunks))
+        p["duration"] = round(t + 1.4, 3)
+        merged = []
+        for s in shots:  # кадр коротший за 1,4 с не встигає прочитатися
+            if merged and merged[-1]["ch"] == s["ch"] and s["start"] - merged[-1]["start"] < 1.4:
+                merged[-1]["text"] += " " + s["text"]
+            else:
+                merged.append(s)
+        for a, b in zip(merged, merged[1:] + [{"start": p["duration"]}]):
+            a["length"] = round(b["start"] - a["start"], 3)
+        p["shots"] = merged
+        self.save(p)
+        for i in range(len(p["chapters"])):
+            (d / f"voice-{i:02}.wav").unlink(missing_ok=True)
+
+    # --- план кадрів
+    def plan_doc(self, p):
+        from studio import LANGS
+        brain, total = self.doc_brain(p["model"]), len(p["chapters"])
+        todo = [i for i, c in enumerate(p["chapters"]) if "planned" not in c]
+        self.stage("Claude планує кадри", total - len(todo), total)
+
+        def one(i):
+            if self.cancelled.is_set():
+                return
+            c, idx = p["chapters"][i], [k for k, s in enumerate(p["shots"]) if s["ch"] == i]
+            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], i == p["mechanism"])
+            plan = out["shots"] + [{"show": p["shots"][k]["text"], "video": False, "queries": [], "graphic": None} for k in idx[len(out["shots"]):]]
+            with self.lock:
+                for k, x in zip(idx, plan):
+                    p["shots"][k].update(show=x["show"][:400], video=x["video"], queries=[q[:120] for q in x["queries"]][:3], graphic=self.clean_graphic(x["graphic"]))
+                a, b = out["model"]["from"], out["model"]["to"]
+                if i == p["mechanism"] and 0 <= a <= b < len(idx):
+                    p["inserts"].append({"id": f"{p['id']}-{i:02}", "from": idx[a], "to": idx[min(b, a + 5)], "state": "todo"})
+                c["planned"] = True
+                self.save(p)
+            self.stage("Claude планує кадри", sum("planned" in c for c in p["chapters"]), total)
+        with ThreadPoolExecutor(3) as pool:
+            list(pool.map(one, todo))
+        self.stage("")
+
+    @staticmethod
+    def clean_graphic(g):
+        """Порожня чи неповна інфографіка гірша за її відсутність."""
+        if not g or g["type"] == "none":
+            return None
+        items, kind = g["items"][:7], g["type"]
+        need = {"place": bool(g["title"]), "stat": bool(items and items[0]["value"] and g["title"]), "quote": bool(g["title"]), "chips": len(items) > 1,
+                "timeline": bool(items) and g["end"] > g["start"] and 0 <= g["active"] < len(items), "compare": len(items) > 1 and any(i["value"] > 0 for i in items), "list": len(items) > 1}
+        return {**g, "items": items} if need.get(kind) else None
+
+    # --- 3D-вставка
+    def build_insert(self, p, q):
+        from studio import VideoError
+        shots, t0 = p["shots"][q["from"]:q["to"] + 1], p["shots"][q["from"]]["start"]
+        end = shots[-1]["start"] + shots[-1]["length"]
+        words = [{**w, "s": w["s"] - t0, "e": w["e"] - t0} for c in p["chapters"] for w in c["words"] if t0 - .01 <= w["s"] < end - .01]
+        sub = {"id": q["id"], "parent": p["id"], "created": time.time(), "title": p["title"], "lang": p["lang"], "aspect": p["aspect"], "model": p["model"], "captions": p["captions"],
+               "notes": f"This animation is an insert in a photographic documentary about: {p['title']}. {p['notes']}", "facts": p["facts"][:20000], "duration": round(end - t0, 3), "words": words,
+               "lines": [{"text": s["text"], "start": round(s["start"] - t0, 3), "length": s["length"]} for s in shots]}
+        self.dir(sub["id"]).mkdir(parents=True, exist_ok=True)
+        try:
+            self.scene(sub)
+            q["state"] = "ready"
+        except (BrainError, VideoError) as e:
+            if self.cancelled.is_set() or "Ліміт" in str(e) or "Google Chrome" in str(e):
+                raise
+            self.log(f"⚠️ 3D-вставка не вдалася, ставлю фото. {e}")
+            q["state"] = "failed"
+        self.save(p)
+
+    def inserted(self, p):
+        return {k: q for q in p["inserts"] if q["state"] == "ready" for k in range(q["from"], q["to"] + 1)}
+
+    # --- фото й відео
+    def pictures(self, p):
+        inside = self.inserted(p)
+        todo = [k for k, s in enumerate(p["shots"]) if "media" not in s and k not in inside]
+        brain, total = self.doc_brain(p["model"]), len(todo)
+        spare = {}
+        for at in range(0, total, ROWS):
+            batch = todo[at:at + ROWS]
+            self.stage("Шукаю фото й відео", at, total)
+            self.find(p, batch, brain, spare)
+            self.save(p)
+        weak = sum(1 for s in p["shots"] if s.get("weak"))
+        if weak:
+            self.log(f"⚠️ Точного фото не знайшлося для кадрів: {weak}. Вони позначені, замініть їх вручну.")
+
+    def find(self, p, batch, brain, spare):
+        """Два кола пошуку; Claude дивиться на кандидатів і лишає тільки доречні."""
+        keys, portrait = self.keys(), p["aspect"] == "9:16"
+        used = {s["media"]["id"] for s in p["shots"] if s.get("media")}
+        look, queries = list(batch), {k: p["shots"][k].get("queries", []) for k in batch}
+        for turn in range(2):
+            with ThreadPoolExecutor(4) as pool:
+                got = list(pool.map(lambda k: media.search(queries[k], p["shots"][k].get("video"), keys, self.log, self.cancelled.is_set, portrait, COLS, used), look))
+            self.stage(self.job["stage"], self.job["done"], self.job["total"])
+            for k, items in zip(look, got):
+                p["shots"][k]["options"] = (items + p["shots"][k].get("options", []))[:COLS * 2]
+            rows = {r["row"]: r for r in self.look_at(p, dict(zip(look, got)), brain)}
+            missing = []
+            for k, items in zip(look, got):
+                s, r = p["shots"][k], rows.get(k) or {"best": [], "x": .5, "y": .45, "retry": []}
+                fits = [items[i] for i in r["best"] if 0 <= i < len(items) and items[i]["id"] not in used]
+                for it in fits:
+                    if self.take(p, s, it, r["x"] if it is fits[0] else .5, r["y"] if it is fits[0] else .45):
+                        used.add(it["id"])
+                        spare.setdefault(s["ch"], []).extend(x for x in fits if x is not it)
+                        break
+                else:
+                    missing.append(k)
+                    queries[k] = r["retry"][:2] or [s.get("show", "")[:60]]
+            look = missing
+            if not look:
+                return
+        for k in look:
+            s = p["shots"][k]
+            s["weak"] = True
+            pool = [x for x in spare.get(s["ch"], []) if x["id"] not in used]
+            if pool and self.take(p, s, pool[0]):
+                used.add(pool[0]["id"])
+                continue
+            near = next((p["shots"][j]["media"] for j in range(k - 1, -1, -1) if p["shots"][j].get("media")), None)
+            s["media"] = dict(near) if near else None
+
+    def look_at(self, p, found, brain):
+        """Збирає мініатюри в один аркуш: ряд на кожен кадр."""
+        import io
+        from PIL import Image, ImageDraw, ImageOps
+        found = {k: v for k, v in found.items() if v}
+        if not found:
+            return []
+        w, h, top = 310, 200, 24
+
+        def thumb(it):
+            try:
+                return ImageOps.contain(Image.open(io.BytesIO(media.http(it["thumb"], timeout=25, stopped=self.cancelled.is_set))).convert("RGB"), (w - 6, h - 6))
+            except Exception:
+                return None
+        sheet = Image.new("RGB", (w * COLS, (h + top) * len(found)), "#202020")
+        draw = ImageDraw.Draw(sheet)
+        rows = []
+        for r, (k, items) in enumerate(found.items()):
+            y = r * (h + top)
+            draw.rectangle((0, y, w * COLS, y + top), fill="white")
+            with ThreadPoolExecutor(4) as pool:
+                thumbs = list(pool.map(thumb, items))
+            for i, t in enumerate(thumbs):
+                draw.text((i * w + 6, y + 6), f"ROW {k}   No {i}{'' if items[i]['photo'] else '  (video)'}", fill="black")
+                if t:
+                    sheet.paste(t, (i * w + 3, y + top + 3))
+            rows.append((k, p["shots"][k]["text"], p["shots"][k].get("show", ""), [x.get("name", "") for x in items]))
+        f = self.dir(p["id"]) / "choose.jpg"
+        sheet.save(f, quality=80)
+        try:
+            return brain.choose(p["title"], rows, f)
+        finally:
+            f.unlink(missing_ok=True)
+
+    def take(self, p, s, it, x=.5, y=.45):
+        """Завантажує файл. False, якщо він не відкривається."""
+        from studio import SIZES
+        w, h = SIZES[p["aspect"]]
+        url = it["files"][0][2] if it["photo"] else media.pick_file(it["files"], w, h)[2]
+        ext = ".jpg" if it["photo"] else ".webm" if ".webm" in url else ".mp4"
+        f = self.dir(p["id"]) / "media" / (it["id"] + ext)
+        try:
+            if not f.exists():
+                tmp = f.with_suffix(".part")
+                tmp.write_bytes(media.http(url, timeout=180, stopped=self.cancelled.is_set))
+                length = self.prepare(tmp, f)
+            else:
+                length = it.get("duration", 0)
+        except Exception as e:
+            if self.cancelled.is_set():
+                raise
+            self.log(f"⚠️ Не вдалося завантажити {it['id']}: {str(e)[:100]}")
+            return False
+        s["media"] = {"id": it["id"], "file": f.name, "photo": it["photo"], "duration": it.get("duration") or length, "x": min(1, max(0, x)), "y": min(1, max(0, y)),
+                      "source": it["source"], "author": it["author"], "page": it["page"]}
+        s.pop("weak", None)
+        return True
+
+    @staticmethod
+    def prepare(tmp, f):
+        """Фото приводиться до JPEG без зайвих мегапікселів. Повертає тривалість відео, якщо її можна дізнатися."""
+        if f.suffix == ".jpg":
+            from PIL import Image, ImageOps
+            img = ImageOps.exif_transpose(Image.open(tmp)).convert("RGB")
+            img.thumbnail((2880, 2880), Image.LANCZOS)
+            img.save(f, quality=92)
+            tmp.unlink()
+            return 0
+        import subprocess
+        from studio import VideoError, ffmpeg_exe
+        r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", str(tmp)], capture_output=True, text=True, errors="replace")
+        m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", r.stderr)
+        if "Video:" not in r.stderr:
+            tmp.unlink()
+            raise VideoError("Це не відео.")
+        tmp.replace(f)
+        return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0
+
+    # --- монтаж
+    def montage(self, p):
+        from studio import BASE_DIR, FPS, SIZES, caption_groups, ffmpeg, ffmpeg_exe
+        d, (w, h), inside = self.dir(p["id"]), SIZES[p["aspect"]], self.inserted(p)
+        segs = d / "segs"
+        segs.mkdir(exist_ok=True)
+        shots, words = p["shots"], [x for c in p["chapters"] for x in c["words"]]
+        total = round(p["duration"] * FPS)
+        edges = [round(s["start"] * FPS) for s in shots] + [total]
+        style = hashlib.sha256((BASE_DIR / "kit" / "doc.js").read_bytes()).hexdigest()
+        caps = []
+        for g in caption_groups(words) if p["captions"] else []:
+            caps.append({"s": g[0]["s"], "e": g[-1]["e"] + .4, "words": g})
+        for a, b in zip(caps, caps[1:]):
+            a["e"] = min(a["e"], b["s"])
+        first = {c: next(k for k, s in enumerate(shots) if s["ch"] == c) for c in {s["ch"] for s in shots}}
+        titles = {c["title"]: n + 1 for n, c in enumerate([c for c in p["chapters"] if c["title"]])}
+        jobs, sounds, k = [], [], 0
+        while k < len(shots):
+            s, start = shots[k], edges[k]
+            q = inside.get(k)
+            if q:
+                sub = self.load(q["id"])
+                scene = hashlib.sha256((self.dir(q["id"]) / "scene.js").read_bytes()).hexdigest()
+                spec = {"inserted": q["id"], "frames": edges[q["to"] + 1] - start, "scene": scene, "captions": p["captions"]}
+                sounds += [{"kind": x["kind"], "at": x["at"] + start / FPS} for x in sub.get("sounds", [])]
+                k = q["to"]
+            else:
+                m, g, t0 = s.get("media"), s.get("graphic"), start / FPS
+                before, after = shots[k - 1] if k else {}, shots[k + 1] if k + 1 < len(shots) else {}
+                spec = {"frames": edges[k + 1] - start, "file": m and m["file"], "video": bool(m and not m["photo"]), "duration": m and m.get("duration"), "x": m and m["x"], "y": m and m["y"],
+                        "move": k, "lang": p["lang"], "graphic": g, "fade": k == len(shots) - 1}
+                if g and k - 1 not in inside and same_graphic(before.get("graphic"), g):
+                    spec["prev"] = {"active": before["graphic"]["active"]}
+                elif g:
+                    sounds.append({"kind": "click", "at": t0 + .2})
+                spec["next"] = bool(g and k + 1 not in inside and same_graphic(g, after.get("graphic")))
+                c = p["chapters"][s["ch"]]
+                if first[s["ch"]] == k and c["title"] and s["ch"] and len(titles) > 1:  # на першому кадрі відео напис заважав би гачку
+                    spec["chapter"] = {"n": titles[c["title"]], "title": c["title"]}
+                    sounds.append({"kind": "whoosh", "at": t0})
+                spec["captions"] = [{**x, "s": x["s"] - t0, "e": x["e"] - t0, "words": [{**y, "s": y["s"] - t0, "e": y["e"] - t0} for y in x["words"]]}
+                                    for x in caps if x["e"] > t0 and x["s"] < edges[k + 1] / FPS]
+            k += 1
+            if spec["frames"] < 1:
+                continue
+            key = hashlib.sha256((json.dumps([spec, w, h], ensure_ascii=False, sort_keys=True) + style).encode()).hexdigest()[:20]
+            jobs.append({**spec, "out": key + ".mp4"})
+        outs = {j["out"] for j in jobs}
+        for f in segs.iterdir():
+            if f.is_file() and f.name not in outs:
+                f.unlink()
+        fresh = [j for j in jobs if j.get("inserted") and not (segs / j["out"]).exists()]
+        for j in fresh:
+            self.frames(self.load(j["inserted"]))
+        (d / "doc.json").write_text(json.dumps({"width": w, "height": h, "ffmpeg": ffmpeg_exe(), "shots": jobs}, ensure_ascii=False), encoding="utf-8")
+        self.workers("Монтую кадри", "doc", d, lambda: sum((segs / o).exists() for o in outs), len(outs))
+        for j in fresh:
+            shutil.rmtree(self.dir(j["inserted"]) / "frames", ignore_errors=True)
+
+        self.stage("Звук і збірка")
+        (d / "list.txt").write_text("".join(f"file segs/{j['out']}\n" for j in jobs))
+        inputs, graph = self.soundtrack(p, sounds)
+        ffmpeg("-f", "concat", "-safe", 0, "-i", d / "list.txt", *inputs, "-filter_complex", graph, "-map", "0:v", "-map", "[a1]", "-t", f"{total / FPS:.3f}",
+               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", d / "video.part.mp4")
+        (d / "video.part.mp4").replace(d / "video.mp4")
+        for f in ("bed.wav", "list.txt", "doc.json"):
+            (d / f).unlink(missing_ok=True)
+        self.subtitles(p, words)
+        self.describe(p, inside)
+        p["video"], p["built"], p["dirty"] = "video.mp4", time.time(), False
+        self.save(p)
+        return {"video": p["video"]}
+
+    def describe(self, p, inside):
+        """Опис для YouTube: розділи з часом, джерела фактів, автори фото."""
+        clock = lambda t: f"{int(t) // 60:02}:{int(t) % 60:02}"
+        lines = [p["title"], "", p["description"]]
+        named = [c for c in p["chapters"] if c["title"]]
+        if len(named) > 2:
+            lines += [""] + [f"{clock(0 if c is named[0] else c['start'])} {c['title']}" for c in named]
+        if p["sources"]:
+            lines += ["", "Sources:"] + [f"{x['title']}: {x['url']}" for x in p["sources"]]
+        credit = sorted({f"{m['author']} / {m['source']}: {m['page']}" for k, s in enumerate(p["shots"]) if k not in inside and (m := s.get("media")) and m.get("page")})
+        if credit:
+            lines += ["", "Photos and footage:"] + credit
+        (self.dir(p["id"]) / "description.txt").write_text("\n".join(lines), encoding="utf-8")
+
+    # --- заміна кадру
+    def edit_shot(self, body):
+        from studio import VIDEO_DIR, VideoError
+        p, k, act = self.load(body.get("id")), int(body.get("shot", -1)), body.get("action")
+        if p.get("mode") != "doc" or not 0 <= k < len(p.get("shots", [])):
+            raise VideoError("Немає такого кадру.")
+        s = p["shots"][k]
+
+        def go():
+            self.stage("Змінюю кадр")
+            if act == "pick":
+                it = next((o for o in s.get("options", []) if o["id"] == body.get("option")), None)
+                if not it or not self.take(p, s, it):
+                    raise VideoError("Не вдалося взяти цей файл.")
+            elif act == "search":
+                q = str(body.get("query") or "").strip()[:120]
+                if not q:
+                    raise VideoError("Напишіть, що шукати.")
+                s["options"] = media.search([q], bool(body.get("video")), self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12)
+                if not s["options"]:
+                    raise VideoError("Нічого не знайдено. Спробуйте інші слова англійською.")
+            elif act == "upload":
+                src = VIDEO_DIR / "tmp" / Path(body.get("file") or "").name
+                if not src.is_file():
+                    raise VideoError("Файл не завантажився.")
+                photo = src.suffix in (".jpg", ".jpeg", ".png", ".webp")
+                f = self.dir(p["id"]) / "media" / (f"own-{uuid.uuid4().hex[:10]}" + (".jpg" if photo else ".mp4"))
+                length = self.prepare(src, f)
+                s["media"] = {"id": f.stem, "file": f.name, "photo": photo, "duration": length, "x": .5, "y": .45, "source": "Свій файл", "author": "", "page": ""}
+            elif act == "nographic":
+                s["graphic"] = None
+            else:
+                raise VideoError("Невідома дія.")
+            if act != "search":
+                s.pop("weak", None)
+                p["dirty"] = True
+            self.save(p)
+        self.start(p["id"], go)
+
+    def view_doc(self, p):
+        inside = self.inserted(p)
+        out = {k: p.get(k) for k in ("id", "mode", "title", "text", "lang", "aspect", "duration", "video", "built", "dirty", "sources", "description")}
+        out["chapters"] = [{"title": c["title"], "start": c.get("start")} for c in p["chapters"]]
+        out["ready"] = "shots" in p and all("media" in s or k in inside for k, s in enumerate(p["shots"])) and all("planned" in c for c in p["chapters"])
+        out["shots"] = [{"ch": s["ch"], "text": s["text"], "start": s["start"], "media": s.get("media"), "weak": bool(s.get("weak")), "show": s.get("show"), "query": (s.get("queries") or [""])[0],
+                         "graphic": s["graphic"]["type"] if s.get("graphic") else None, "insert": inside[k]["id"] if k in inside else None,
+                         "options": [{x: o.get(x) for x in ("id", "thumb", "photo", "source", "name")} for o in s.get("options", [])]} for k, s in enumerate(p.get("shots", []))]
+        for q in p["inserts"]:
+            if q["state"] == "ready":
+                d = self.dir(q["id"])
+                stills = sorted(f.name for f in d.glob("still-*.jpg"))
+                for n, k in enumerate(range(q["from"], q["to"] + 1)):
+                    out["shots"][k]["still"] = stills[n] if n < len(stills) else None
+                out["shots"][q["from"]]["undo"] = (d / "scene-before.js").exists()
+        return out

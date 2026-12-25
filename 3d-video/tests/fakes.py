@@ -1,4 +1,8 @@
 """Підставні Claude і голосові моделі для тесту. Справжніх запитів немає."""
+import json
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 MLX = {
@@ -51,12 +55,41 @@ if sys.argv[1:3] == ["auth", "status"]:
 arg = lambda n: sys.argv[sys.argv.index(n) + 1]
 content = json.loads(sys.stdin.readline())["message"]["content"]
 text, images = content[-1]["text"], [c for c in content if c["type"] == "image"]
-state = Path(os.environ["FAKE_STATE"] + ".claude"); n = json.loads(state.read_text()) if state.exists() else []
+state = Path(os.environ["FAKE_STATE"] + ".claude")
 def count(k):
-    n.append(k); state.write_text(json.dumps(n)); return n.count(k)
-assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith("Research") else "")
-KEEP = "sources", "url"
-if text.startswith("Research"):
+    with open(state, "a") as f: f.write(k + "\n")
+    return state.read_text().split("\n").count(k)
+assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic")) else "")
+import re
+SEEN = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"Navy","url":"https://navy.mil/x"}]'}]}})
+G = lambda **k: {"type": "none", "title": "", "items": [], "active": -1, "start": 0, "end": 0, "unit": "", **k}
+I = lambda t, v=0, sub="", c="": {"text": t, "value": v, "sub": sub, "color": c}
+if text.startswith("Plan a"):
+    print(SEEN); count("outline")
+    n = int(re.search(r"exactly (\d+) chapters", text).group(1))
+    out = {"titles": ["Doc", "B", "C"], "plot": "Сюжет", "description": "Desc", "chapters": [{"title": f"Part {i + 1}", "covers": "x", "hook": "y"} for i in range(n)], "mechanism": 1}
+elif text.startswith("Documentary topic"):
+    print(SEEN); out = {"facts": ["DOC fact 5000 (Navy)"], "sources": [{"title": "Navy", "url": "https://navy.mil/x"}, {"title": "No", "url": "https://no.example/"}]}
+    if count("chapter-research") == 2 and os.path.exists(os.environ["FAKE_STATE"] + ".limit"):
+        print(json.dumps({"type": "result", "is_error": True, "result": "You have hit your session limit"})); sys.exit(1)
+elif "\nWrite chapter " in text:
+    i = int(re.search(r"\nWrite chapter (\d+)", text).group(1)); count("chapter")
+    assert ("(nothing yet)" in text) == (i == 1)
+    out = {"script": f"DOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."}
+elif "DOC" in text and text.startswith("Edit this narration"):
+    out = {"script": text.split("Narration:\n")[1]}
+elif "DOC" in text and text.startswith("Compare"):
+    out = {"claims": [], "fixed": text.split("Narration:\n")[1]}
+elif "The narration is cut into" in text:
+    n = int(re.search(r"cut into (\d+) shots", text).group(1)); a = count("plan")
+    day = [I("Reveille", 6), I("Taps", 22)]
+    gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
+    out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3]} for i in range(n)], "model": {"from": 0, "to": 2} if "one 3D cutaway" in text else {"from": -1, "to": -1}}
+elif "Each row of the image" in text:
+    assert arg("--model") == "sonnet" and images
+    rows = [int(x) for x in re.findall(r"Row (\d+):", text)]; k = count("choose")
+    out = {"rows": [{"row": x, "best": [] if x == rows[-1] and k <= 2 else [0, 1], "x": .3, "y": .4, "retry": ["harbor", "sea"]} for x in rows]}
+elif text.startswith("Research"):
     count("research")
     print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"Patent","url":"https://patents.google.com/x"}]'}]}}))
     out = {"facts": ["The lift was shown in 1854 (Patent)"], "sources": [{"title": "Patent", "url": "https://patents.google.com/x"}, {"title": "Invented", "url": "https://nowhere.example/"}]}
@@ -101,6 +134,58 @@ SCENE = """export default function create(K) {
       { view: { on: ['spring'], dir: [0, .2, 1] }, set: { y: 1 }, glow: ['spring'] } ] };
 }
 """
+
+
+class Media(BaseHTTPRequestHandler):
+    """Commons і Pexels: перший запит отримує «забагато запитів», другий «пошук перевантажений», одне фото має непридатну ліцензію."""
+    calls, root = [], None
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        Media.calls.append(self.path)
+        n, base = len(Media.calls), f"http://127.0.0.1:{self.server.server_address[1]}"
+        if n == 1:
+            self.send_response(429)
+            self.send_header("Retry-After", "1")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        if self.path.startswith("/w/api.php"):
+            video = "filetype%3Avideo" in self.path
+            ext = lambda lic: {"LicenseShortName": {"value": lic}, "Artist": {"value": "<b>US Navy</b>"}}
+            pages = {}
+            for i in range(4 if n > 2 else 0):
+                info = {"width": 1500, "height": 1000 if i % 2 else 2400, "mime": "image/jpeg", "thumburl": f"{base}/f/{n}{i}.jpg", "descriptionurl": f"https://commons/{n}{i}", "extmetadata": ext("CC BY-SA 4.0" if i == 3 else "Public domain")}
+                if video:
+                    info.update(duration=4, derivatives=[{"width": 640, "height": 480, "src": f"{base}/f/v.webm", "type": "video/webm"}])
+                pages[str(i)] = {"pageid": n * 10 + i, "index": i, "title": f"File:Ship {n}{i}.jpg", ("videoinfo" if video else "imageinfo"): [info]}
+            data, kind = json.dumps({"query": {"pages": pages}} if n > 2 else {"error": {"code": "cirrussearch-too-busy-error"}}).encode(), "application/json"
+        elif self.path.endswith(".webm"):
+            data, kind = (Path(self.root) / "v.webm").read_bytes(), "video/webm"
+        else:
+            from PIL import Image, ImageDraw
+            import io
+            k = int(self.path.split("/")[-1][:-4])
+            im = Image.new("RGB", (1500, 1000 if k % 2 else 2400), ((k * 53) % 200, (k * 97) % 200, 120))
+            ImageDraw.Draw(im).ellipse((300, 250, 600, 550), fill="white")
+            b = io.BytesIO()
+            im.save(b, "JPEG")
+            data, kind = b.getvalue(), "image/jpeg"
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def make_media(folder, ffmpeg):
+    Media.root = folder
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x480:r=25:d=2", "-c:v", "libvpx", "-b:v", "1M", str(Path(folder) / "v.webm")], check=True)
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Media)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    root = f"http://127.0.0.1:{s.server_address[1]}"
+    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root}
 
 
 def make_claude(folder):
