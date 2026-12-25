@@ -69,6 +69,7 @@
     <div><label class="t" for="notes">Побажання (необов'язково)</label><input type="text" id="notes" placeholder="Почати з аварії, без жартів"></div>
     <label class="check"><input type="checkbox" id="auto"> Одразу зробити відео, без мого перегляду</label>
     <button class="btn" id="write">Написати сценарій</button>
+    <button class="ghost" id="chat">Без ключа: через чат</button>
   </div>
   <div><label class="t" for="text">Текст для озвучки: можна вставити свій або виправити</label>
     <textarea id="text" rows="9" placeholder="Вставте текст. Хвилина відео: приблизно 140 слів."></textarea>
@@ -101,7 +102,7 @@
 
 <div class="modal" id="mKeys"><div class="box">
   <h2>Ключі</h2>
-  <div class="hint">Зберігаються лише на цьому Mac. Порожнє поле не змінює збережений ключ.</div>
+  <div class="hint">Зберігаються лише на цьому Mac. Порожнє поле не змінює збережений ключ. Усі ключі необов'язкові: без них сценарій пише звичайний чат, а відео шукаємо у вільних архівах.</div>
   <div><label class="t" for="kG">Gemini <span id="sG"></span> · <a href="https://aistudio.google.com/apikey" target="_blank">отримати</a></label><input type="password" id="kG"></div>
   <div><label class="t" for="kX">Pixabay <span id="sX"></span> · <a href="https://pixabay.com/api/docs/" target="_blank">отримати безкоштовно</a></label><input type="password" id="kX">
     <div class="hint">Радимо додати: дає найбільше відео. Увійдіть на Pixabay, і ключ з'явиться на тій сторінці біля слова key. Без нього пошук іде у вільних архівах Wikimedia та Openverse.</div></div>
@@ -109,6 +110,14 @@
   <div><label class="t" for="kC">Контакт для Wikimedia (необов'язково)</label><input type="text" id="kC" placeholder="пошта або адреса сайту">
     <div class="hint">Передається лише Wikimedia разом із запитами. З контактом архів дозволяє значно більше запитів, тому пошук швидший.</div></div>
   <div class="row"><button class="btn" id="saveKeys">Зберегти</button><button class="ghost" data-close>Закрити</button></div>
+</div></div>
+
+<div class="modal" id="mChat"><div class="box">
+  <h2>Сценарій через безкоштовний чат</h2>
+  <div class="hint">Ключ не потрібен. Скопіюйте цей запит у звичайний чат Gemini, ChatGPT або Claude, а відповідь вставте в поле «Текст для озвучки». Слова в дужках програма не озвучує, а шукає за ними відео.</div>
+  <textarea id="chatText" rows="12" readonly aria-label="Запит для чату"></textarea>
+  <div class="row"><button class="btn" id="chatCopy">Скопіювати запит</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint" id="chatMsg" role="status"></div>
 </div></div>
 
 <div class="modal" id="mVoice"><div class="box">
@@ -171,7 +180,7 @@ function fillVoices(select) {
 }
 const showStyle = () => $("vstyleBox").hidden = !$("voice").value.startsWith("preset:");
 $("lang").onchange = () => fillVoices(); $("voice").onchange = showStyle;
-$("text").oninput = () => { const n = $("text").value.trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${Math.max(1, Math.round(n / 140 * 60))} с` : ""; };
+$("text").oninput = () => { const n = $("text").value.replace(/\[[^\]]*\]/g, " ").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${Math.max(1, Math.round(n / 140 * 60))} с` : ""; };
 
 async function loadProjects() {
   const list = await api("projects");
@@ -198,7 +207,7 @@ function render() {
       <span class="hint">${s.media ? esc(s.media.source) + (s.media.score != null ? ` · ${s.media.score}/10` : "") : "ще немає"}</span>
       <button class="ghost" data-scene="${i}" ${p.duration ? "" : "disabled"}>Замінити</button></div></div>`).join("")}</div>`;
   $("build").onclick = () => run(() => api(ready ? "build" : "resume", { id:p.id, captions:$("caps").checked }), () => { dirty = false; });
-  $("reuse").onclick = () => { $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); script = p.sources?.length ? { sources:p.sources } : null; title = p.title; $("text").focus(); };
+  $("reuse").onclick = () => { $("text").value = p.source || p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); script = p.sources?.length ? { sources:p.sources } : null; title = p.title; $("text").focus(); };
   if ($("reveal")) $("reveal").onclick = () => api("reveal", { id:p.id });
   document.querySelectorAll("[data-scene]").forEach(b => b.onclick = () => showScene(+b.dataset.scene));
   if (scene >= 0 && $("mScene").classList.contains("on")) showScene(scene);
@@ -247,14 +256,28 @@ function takeScript(s, start) {
   script = s; title = s.titles[0] || ""; $("text").value = s.script; $("text").oninput(); $("lang").value = s.lang; fillVoices($("voice").value); showScript();
   if (start) $("go").click();
 }
+function showChat() {
+  const words = Math.round(+$("secs").value * 2.35), notes = $("notes").value.trim();
+  $("chatText").value = `Напиши текст озвучки для відео на ${$("secs").value} секунд (приблизно ${words} слів).
+Мова тексту: ${info.langs[$("lang").value]}. Тема: ${$("topic").value.trim()}. Формат: ${info.formats[$("format").value]}.${notes ? ` Побажання: ${notes}.` : ""}
+Перше речення має одразу зачепити. Пиши живою розмовною мовою, короткими реченнями, лише перевірені факти, без вигаданих чисел.
+Після кожного речення додай у квадратних дужках 2–3 пошукові запити англійською для стокового відео: по 1–3 прості слова, видимі предмети чи дії, через крапку з комою, від точного до загального.
+Приклад: The clerk never touched the lock. [bank vault door; old safe; bank]
+Поверни лише цей текст: без заголовків, списків і пояснень.`;
+  $("chatMsg").textContent = ""; $("mChat").classList.add("on");
+}
+$("chat").onclick = () => $("topic").value.trim() ? showChat() : $("msg").textContent = "Напишіть тему.";
+$("chatCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("chatText").value); } catch { $("chatText").select(); document.execCommand("copy"); }
+  $("chatMsg").textContent = "Скопійовано. Вставте в чат, а відповідь поверніть у поле «Текст для озвучки».";
+};
 $("write").onclick = () => {
-  if (!info.has_key) return $("mKeys").classList.add("on");
   if (!$("topic").value.trim()) return $("msg").textContent = "Напишіть тему.";
+  if (!info.has_key) return showChat();
   const auto = $("auto").checked;
   run(() => api("script", { topic:$("topic").value, format:$("format").value, seconds:+$("secs").value, notes:$("notes").value, lang:$("lang").value }), s => takeScript(s, auto));
 };
 $("go").onclick = () => {
-  if (!info.has_key) return $("mKeys").classList.add("on");
   if (!$("text").value.trim()) return $("msg").textContent = "Вставте текст.";
   run(async () => {
     const m = $("music").files[0];

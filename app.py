@@ -176,7 +176,7 @@ def scene_image(model, *args):
     return generate_gemini(model if any(m["id"] == model for m in MODELS) else MODELS[0]["id"], *args)
 
 
-studio = VideoStudio(load_config, _post, scene_image, gemini_models)
+studio = VideoStudio(load_config, _post, scene_image, gemini_models, lambda: bool(api_key()))
 MEDIA_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".jpg": "image/jpeg",
                ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".wav": "audio/wav",
                ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
@@ -262,8 +262,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _video_post(self, path, body):
         if path == "/api/video/create":
-            if not api_key():
-                raise VideoError("Спершу додайте ключ Gemini в налаштуваннях.")
             return self._json({"id": studio.create(body)})
         if path == "/api/video/script":
             if not api_key():

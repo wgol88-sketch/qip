@@ -98,6 +98,25 @@ def split_scenes(sentence, most=13, least=4):
     return cuts + [len(words) - start]
 
 
+def split_hints(text):
+    """«Речення. [bank vault; old safe]» -> [(речення, [запити])]. Підказка в дужках стосується тексту перед нею."""
+    out, parts = [], re.split(r"\[([^\[\]]*)\]", re.sub(r"\*\*|(?m:^#+\s*)", "", text))
+    for i in range(0, len(parts), 2):
+        hint = re.sub(r"^[^:]{1,20}:\s*", "", parts[i + 1]) if i + 1 < len(parts) else ""
+        queries = [q.strip()[:80] for q in re.split(r"[;,|]", hint) if q.strip()][:3]
+        out += [(s, queries) for s in split_sentences(parts[i])]
+    return out
+
+
+def keywords(text):
+    """Пошукові запити без Gemini: найвагоміші слова сцени, від точного запиту до простого."""
+    words = [w for w in re.findall(r"[^\W\d_][\w'’-]*", text) if len(w) > 3]
+    weight = {w: len(w) + (6 if i and w[0].isupper() else 0) for i, w in reversed(list(enumerate(words)))}
+    best = sorted(weight, key=lambda w: -weight[w])[:3]
+    pick = lambda n: " ".join(w for w in dict.fromkeys(words) if w in best[:n])
+    return list(dict.fromkeys(q for q in (pick(3), pick(2), pick(1)) if q)) or [text[:40]]
+
+
 # ---------- мережа ----------
 def http(url, headers=None, data=None, timeout=60):
     req = urllib.request.Request(url, data=data, headers={"User-Agent": "Mozilla/5.0 VideoStudio", **(headers or {})})
@@ -339,7 +358,7 @@ def srt_time(t):
 
 # ---------- студія ----------
 class VideoStudio:
-    def __init__(self, load_config, gemini_post, generate_image, gemini_models):
+    def __init__(self, load_config, gemini_post, generate_image, gemini_models, has_gemini=lambda: True):
         self.cfg, self.gemini, self.generate_image, self.gemini_models = (
             load_config, gemini_post, generate_image, gemini_models)
         self.job = {"running": False, "project": None, "stage": "", "done": 0, "total": 0, "log": [], "error": ""}
@@ -347,6 +366,8 @@ class VideoStudio:
         self.cancelled = threading.Event()
         self.proc = None
         self._text_model = None
+        self.has_gemini = has_gemini
+        self.found = {}      # уже виконані пошукові запити
         self.paused = {}     # джерело -> до якого часу його не чіпати
 
     # --- файли проєктів
@@ -586,6 +607,11 @@ class VideoStudio:
     def plan(self, p):
         self.stage("Придумую, що показати")
         scenes = p["scenes"]
+        if not self.has_gemini():
+            self.warn("Без ключа Gemini кадри підібрано за словами й не перевірено. Перегляньте сцени й замініть невдалі.")
+            for s in scenes:
+                s["kind"], s["prompt"], s["queries"] = "video", s["text"], s.get("hints") or keywords(s["text"])
+            return
         listing = "\n".join(f"{i}: {s['text']}" for i, s in enumerate(scenes))
         prompt = f"""You are the picture editor of a short narrated video. Choose a visual for every scene.
 
@@ -614,7 +640,7 @@ Show what the sentence means in the context of the whole story. Avoid repeating 
             queries = x.get("queries") or []
             queries = [queries] if isinstance(queries, str) else queries
             s["prompt"] = str(x.get("image_prompt") or s["text"])
-            s["queries"] = [str(q)[:80] for q in queries if q][:3] or [" ".join(re.findall(r"\w+", s["prompt"])[:4])]
+            s["queries"] = s.get("hints") or [str(q)[:80] for q in queries if q][:3] or [" ".join(re.findall(r"\w+", s["prompt"])[:4])]
 
     # --- пошук картинки для сцени
     def search(self, queries, aspect, kind="video"):
@@ -641,7 +667,9 @@ Show what the sentence means in the context of the whole story. Avoid repeating 
                 if self.paused.get(name, 0) > time.time():
                     continue
                 try:
-                    items = fn(key, q, aspect == "9:16")
+                    asked = (fn.__name__, q, aspect == "9:16")
+                    items = self.found[asked] if asked in self.found else fn(key, q, aspect == "9:16")
+                    self.found[asked] = items
                 except urllib.error.HTTPError as e:
                     if e.code == 429:
                         wait = e.headers.get("Retry-After") or ""
@@ -655,7 +683,7 @@ Show what the sentence means in the context of the whole story. Avoid repeating 
                 except Exception as e:
                     self.warn(f"{name}: немає відповіді ({getattr(e, 'reason', None) or e})")
                     continue
-                for it in items[:6]:
+                for it in map(dict, items[:6]):
                     if it["id"] not in seen:
                         seen.add(it["id"])
                         found.append(it)
@@ -697,7 +725,8 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
         s["options"] = self.search(s["queries"], p["aspect"], kind or s["kind"])
         if s["options"]:
             try:
-                self.rank(s, p["text"], s["options"])
+                if self.has_gemini():
+                    self.rank(s, p["text"], s["options"])
             except Exception as e:
                 self.warn(f"Не вдалося оцінити кліпи: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
             # за рівної відповідності рухоме відео краще за фото, крім сцен, де потрібне саме фото
@@ -715,6 +744,8 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
         return False
 
     def make_image(self, p, s):
+        if not self.has_gemini():
+            raise VideoError("Щоб малювати картинки, потрібен ключ Gemini.")
         style = p["style"] or "cinematic, realistic, natural light"
         raw, mime = self.generate_image(p["image_model"], f"{s['prompt']}\n\nStyle: {style}. No text, no captions, no watermark.",
                                         1, p["aspect"], [], "")[0]
@@ -777,12 +808,18 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
             try:
                 self.make_image(p, s)
             except Exception as e:
-                self.warn(f"Картинка не вийшла: {str(e).splitlines()[0]}")
-                if not s.get("options"):
+                if self.has_gemini():
+                    self.warn(f"Картинка не вийшла: {str(e).splitlines()[0]}")
+                if not s.get("options") and s["kind"] == "image":
                     self.find(p, s, "any")
-                options = [o for o in s["options"] if o["id"] not in used] or s["options"]
+                options = s.get("options", [])
+                options = [o for o in options if o["id"] not in used] or options
+                near = next((x["media"] for x in scenes[:i][::-1] + scenes[i + 1:] if x.get("media")), None)
                 if self.use_first(p, s, options, used):
                     self.log(f"⚠️ Сцена {i + 1}: узяв найближчий стоковий кадр, перевірте його.")
+                elif near:
+                    s["media"] = near
+                    self.log(f"⚠️ Сцена {i + 1}: нічого не знайдено, повторюю кадр сусідньої сцени. Краще замініть його.")
                 else:
                     self.log(f"⚠️ Сцена {i + 1}: нічого не знайдено, у відео буде темне тло. Замініть її вручну.")
             self.save(p)
@@ -918,19 +955,21 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
     def create(self, body):
         text = (body.get("text") or "").strip()
         lang = body.get("lang") if body.get("lang") in LANGS else "en"
-        sentences = split_sentences(text)
+        source, hinted = text, split_hints(text)
+        sentences = [s for s, _ in hinted]
+        text = " ".join(sentences)
         if not sentences:
             raise VideoError("Вставте текст.")
         if len(text) > 12000:
             raise VideoError("Текст задовгий: до 12 000 знаків за раз.")
         scenes = []
-        for s in sentences:
+        for s, hints in hinted:
             words = s.split()
             for n in split_scenes(s):
-                scenes.append({"text": " ".join(words[:n]), "n": n})
+                scenes.append({"text": " ".join(words[:n]), "n": n, "hints": hints})
                 words = words[n:]
         p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "created": time.time(),
-             "title": (body.get("title") or sentences[0]).strip()[:80], "text": text, "lang": lang,
+             "title": (body.get("title") or sentences[0]).strip()[:80], "text": text, "source": source, "lang": lang,
              "aspect": body.get("aspect") if body.get("aspect") in SIZES else "9:16",
              "voice": self.voice(body.get("voice")), "voice_style": (body.get("voice_style") or "").strip()[:300],
              "style": (body.get("style") or "").strip()[:300], "image_model": body.get("image_model"),

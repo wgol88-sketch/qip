@@ -16,7 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import fakes  # noqa: E402
 from script_writer import numbers, robotic  # noqa: E402
 from tts_worker import align  # noqa: E402
-from video_studio import caption_groups, ffmpeg_exe, pick_file, split_scenes, split_sentences  # noqa: E402
+from video_studio import caption_groups, ffmpeg_exe, keywords, pick_file, split_hints, split_scenes, split_sentences  # noqa: E402
 
 TEXT = ("Northfield, Minnesota, 1876. The robbers order a clerk to open the safe, but he quietly says that he cannot do it, "
         "because it is on a time lock. Dr. Smith wasn't there! And the safe was open the whole time.")
@@ -28,6 +28,13 @@ class Units(unittest.TestCase):
         self.assertEqual(len(split_sentences("Це речення. А це друге? Їхнє третє!")), 3)
         self.assertEqual(split_sentences("¿Qué es? ¡Es 3.5 metros!"), ["¿Qué es?", "¡Es 3.5 metros!"])
         self.assertEqual(split_sentences(" ... "), [])
+
+    def test_hints_and_keywords(self):
+        self.assertEqual(split_hints("**Він** мовчав. [bank vault; old safe] Далі тиша. Кінець! [Відео: night street]. Все"),
+                         [("Він мовчав.", ["bank vault", "old safe"]), ("Далі тиша.", ["night street"]), ("Кінець!", ["night street"]), ("Все", [])])
+        self.assertEqual(split_hints("Без дужок. Зовсім."), [("Без дужок.", []), ("Зовсім.", [])])
+        self.assertEqual(keywords("They robbed the bank in Northfield quickly"), ["robbed Northfield quickly", "Northfield quickly", "Northfield"])
+        self.assertEqual(keywords("Так."), ["Так."])
 
     def test_scenes_keep_every_word(self):
         for n in range(1, 80):
@@ -125,8 +132,20 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(sources, {"Wikimedia Commons", "Openverse"})
         self.call("/api/settings", {"api_key": ""})
 
+    def test_without_any_keys(self):
+        self.call("/api/settings", {"api_key": "", "pexels_key": "", "pixabay_key": ""})
+        before = len(fakes.Fake.calls)
+        text = "The clerk never touched the lock. [bank vault; old safe] Nobody checked the door."
+        pid = self.call("/api/video/create", {"text": text, "lang": "en", "voice": "preset:Ryan"})["id"]
+        self.wait()
+        p = self.call(f"/api/video/project?id={pid}")
+        self.assertTrue(p["video"] and all(s.get("media") for s in p["scenes"]))
+        self.assertEqual((p["text"], p["source"]), ("The clerk never touched the lock. Nobody checked the door.", text))
+        self.assertEqual(p["scenes"][0]["queries"], ["bank vault", "old safe"])
+        self.assertFalse([c for c in fakes.Fake.calls[before:] if "v1beta" in c], "Gemini не викликано")
+
     def test_whole_flow(self):
-        self.assertIn("Gemini", self.call("/api/video/create", {"text": TEXT})["error"])
+        self.assertIn("Gemini", self.call("/api/video/script", {"topic": "x"})["error"])
         self.call("/api/settings", {"api_key": "G", "pexels_key": "PX", "pixabay_key": "PB"})
         self.call("/api/settings", {"api_key": "G2"})
         self.assertTrue(self.call("/api/video/info")["has_pexels"], "ключі не стирають один одного")
