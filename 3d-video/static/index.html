@@ -207,6 +207,7 @@ function renderDoc() {
     ${p.dirty ? '<span class="hint">Кадри змінено. Зберіть відео ще раз: переробляться лише вони.</span>' : ""}
     ${polling ? "" : !p.video || p.dirty ? `<button class="btn" id="resume">${p.ready ? "Зібрати відео" : "Продовжити створення"}</button>` : ""}
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}
+    ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">Claude звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>
     ${p.chapters.map((c, n) => { const list = p.shots.map((s, i) => [s, i]).filter(([s]) => s.ch === n); return `${c.title ? `<h3 class="chap">${c.start != null ? `<span>${clock(c.start)}</span>` : ""}${esc(c.title)}</h3>` : '<div style="height:14px"></div>'}
@@ -217,6 +218,7 @@ function renderDoc() {
   if ($("resume")) $("resume").onclick = async () => { if (await ready()) run(() => api("resume", { id:p.id })); };
   if ($("reveal")) $("reveal").onclick = () => api("reveal", { id:p.id });
   $("reuse").onclick = () => { setMode("doc"); $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); script = { sources:p.sources, description:p.description }; title = p.title; $("text").focus(); };
+  if ($("rematch")) $("rematch").onclick = async () => { if (await ready()) run(() => api("rematch", { id:p.id })); };
   if ($("moreVideo")) $("moreVideo").onclick = async () => { if (await ready()) run(() => api("more-video", { id:p.id })); };
   document.querySelectorAll("[data-shot]").forEach(b => b.onclick = () => showShot(+b.dataset.shot, true));
   if ($("mShot").classList.contains("on") && p.shots[shotAt]) showShot(shotAt);
@@ -260,7 +262,7 @@ async function poll() {
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = j.running ? text + "…" : j.error;
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (!project || project.id === j.project) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
-    document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
+    document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
     if (!j.running) {
       polling = false; const f = after; after = null;
       if (j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();

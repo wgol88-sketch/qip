@@ -86,6 +86,10 @@ elif "The narration is cut into" in text:
     day = [I("Reveille", 6), I("Taps", 22)]
     gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
     out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3]} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
+elif "Library of" in text and "Planned picture" in text:
+    count("match")
+    rows = [int(x) for x in re.findall(r"^(\d+): \"", text, re.M)]
+    out = {"shots": [{"shot": x, "picks": [i, i + 1, 9999], "show": f"meaning {x}", "queries": [f"stock {x}"]} for i, x in enumerate(rows)]}
 elif "Pictures the film needs" in text:
     count("shelf")
     out = {"queries": ["Ship", "Harbor"]}

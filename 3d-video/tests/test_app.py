@@ -143,8 +143,8 @@ class Documentary(App):
             n = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "stream=duration", "-of", "csv=p=0", str(d / "video.mp4")], capture_output=True, text=True).stdout
             self.assertAlmostEqual(float(n.strip(",\n")), p["duration"], delta=.1)
         self.assertEqual(sum(bool(x["insert"]) for x in p["shots"]), 2)
-        ids = [x["media"]["id"] for x in p["shots"] if x["media"]]
-        self.assertEqual(len(ids), len(set(ids)), "фото не повторюються")
+        ids = [x["media"]["id"] for x in p["shots"] if x["media"] and not x["weak"]]
+        self.assertEqual(len(ids), len(set(ids)), "фото не повторюються, хіба що кадр продовжує попередній")
         self.assertFalse(any(i.endswith("3") for i in ids), "CC BY-SA відкинуто")
         self.assertTrue(any(not x["media"]["photo"] for x in p["shots"] if x["media"]))
         api = sum(c.startswith("/w/api.php") for c in fakes.Media.calls)
@@ -191,6 +191,17 @@ class Documentary(App):
         self.call("/api/resume", {"id": pid})
         self.assertEqual(self.wait()["error"], "")
         self.assertFalse(self.call("/api/project?id=" + pid)["dirty"])
+        # повторний підбір за текстом: обране вручну лишається, решта має фото
+        before = self.call("/api/project?id=" + pid)["shots"]
+        own = [i for i, x in enumerate(json.loads((d / "project.json").read_text())["shots"]) if x.get("own")]
+        self.assertTrue(own)
+        self.call("/api/rematch", {"id": pid})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p = self.call("/api/project?id=" + pid)
+        self.assertTrue(p["ready"] and p["dirty"])
+        self.assertTrue(all(p["shots"][i]["media"] == before[i]["media"] for i in own))
+        self.assertTrue(all(x["media"] and x["show"].startswith("meaning") for i, x in enumerate(p["shots"]) if not x["insert"] and i not in own))
         self.call("/api/keys", {"pexels_key": "secret"})
         self.assertEqual((self.call("/api/info")["keys"], oct((self.tmp / "video" / "config.json").stat().st_mode)[-3:]), (["pexels_key"], "600"))
 

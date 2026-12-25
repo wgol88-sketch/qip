@@ -275,7 +275,7 @@ def shelf(library, query, video, seen, offered):
     return [library["items"][i] for i in best]
 
 
-def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), only=False, library=None, offered=None, patience=8):
+def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), only=False, library=None, offered=None, patience=8, first=()):
     """Кандидати з усіх джерел упереміш, без повторів."""
     get = lambda url, headers=None: http(url, headers, 15, stopped, patience)
     offered = {} if offered is None else offered
@@ -286,7 +286,8 @@ def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), 
         for kind in ([True] if only else [True, False] if video else [False, True]):
             if len(found) >= most:
                 break
-            lists = [shelf(library, q, kind, seen, offered)] if library else []
+            lists = [list(first) if first else shelf(library, q, kind, seen, offered)] if library else []
+            first = ()  # обране Claude за змістом іде першим, далі стоки
             for fn, key in sources:
                 if _rest.get(fn.__name__, 0) > time.time():  # гальмує: поки обходимося без нього
                     continue
