@@ -1,0 +1,12 @@
+[
+ {"id":"01","scene":"raid","text":"Northfield, Minnesota, 1876. Robbers order a bank clerk to open the safe."},
+ {"id":"02","scene":"raid2","text":"He says he can't. It's on a time lock."},
+ {"id":"03","scene":"idea","text":"You can force a combination out of a man. You can't threaten a clock."},
+ {"id":"04","scene":"inside","text":"Look behind the door. Turning the wheel pulls these steel bolts back."},
+ {"id":"05","scene":"bar","text":"But one small bar stands in the way."},
+ {"id":"06","scene":"wind","text":"At closing time, the banker winds three clocks. Fifteen hours each. Then he shuts the door.","tail":1.6},
+ {"id":"07","scene":"night","text":"All night, the dials count down. Enter the right combination at midnight, and the bolts still hit the bar.","tail":0.6},
+ {"id":"08","scene":"morning","text":"By morning, a dial reaches zero. Its pin pushes the bar down. Now the bolts slide free.","tail":0.9},
+ {"id":"09","scene":"three","text":"Why three clocks? Because if a single clock stopped, the bank would be locked out too. Any one of them can open the door.","tail":0.4},
+ {"id":"10","scene":"end","text":"And that safe in Northfield? It was unlocked the whole time. The robbers never even checked.","tail":2.2}
+]
