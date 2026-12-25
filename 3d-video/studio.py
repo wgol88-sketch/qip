@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 from brain import MODELS, Brain, BrainError
+from style import join_abbr
 from docstudio import DocMixin
 from sound import write_bed
 from tts_worker import RATE, read_wav, write_wav
@@ -57,16 +58,7 @@ class VideoError(Exception):
 def split_sentences(text):
     text = re.sub(r"\s+", " ", text).strip()
     parts = re.split(r"(?<=[.!?…])[\"»”')\]]*\s+(?=[\"«“'(\[¿¡]*[A-ZА-ЯЁЇІЄҐÀ-ÖØ-Þ0-9])", text)
-    out = []
-    for p in (p.strip() for p in parts):
-        if not re.search(r"\w", p):
-            continue
-        short_abbr = out and re.search(r"(?:\b[A-ZА-ЯЇІЄҐ]|\b(?:Mr|Mrs|Dr|St|vs|No))\.$", out[-1])
-        if short_abbr:
-            out[-1] += " " + p
-        else:
-            out.append(p)
-    return out
+    return join_abbr([p.strip() for p in parts if re.search(r"\w", p)])
 
 
 def ffmpeg_exe():

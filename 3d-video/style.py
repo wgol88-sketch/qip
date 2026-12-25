@@ -23,8 +23,26 @@ CLICHES = [
 ]
 
 
+# крапка після цих слів не закінчує речення: ініціали, скорочення, німецькі порядкові числа («Am 7. Dezember»)
+ABBR = re.compile(r"(?:(?<!\w)[^\W\d_]|\b(?:Mr|Mrs|Dr|St|vs|No|Prof|ca|bzw|Nr|Mio|Mrd|Abb|usw|evtl|inkl|max|min|geb|gest))\.$")
+ORDINAL = re.compile(r"(?:^|\s)\d{1,2}\.$")
+AFTER = re.compile(r"(?:Januar|Jänner|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|Jahrhundert|Weltkrieg|Jahrestag|Flotte|Division|Stock|Deck)")
+BEFORE = re.compile(r"\b(?:[Aa]m|[Vv]om|[Bb]eim|[Zz]um|[Zz]ur|[Ii]m|[Dd]em|[Dd]es)\s\d{1,2}\.$")
+
+
+def join_abbr(parts):
+    """Склеює те, що розрізала крапка всередині речення."""
+    out = []
+    for p in parts:
+        if out and (ABBR.search(out[-1]) or (ORDINAL.search(out[-1]) and (AFTER.match(p) or BEFORE.search(out[-1])))):
+            out[-1] += " " + p
+        else:
+            out.append(p)
+    return out
+
+
 def sentences(text):
-    return [s for s in re.split(r"(?<=[.!?…])\s+", text.strip()) if re.search(r"\w", s)]
+    return join_abbr([s for s in re.split(r"(?<=[.!?…])\s+", text.strip()) if re.search(r"\w", s)])
 
 
 def robotic(text, lang):

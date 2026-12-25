@@ -7,7 +7,7 @@ const image = src => new Promise((ok, no) => { const i = new Image(); i.onload =
 const font = (size, mono) => { g.font = mono ? `500 ${size}px Mono` : `800 ${size}px Inter`; };
 const fit = (text, size, max, mono) => { font(size, mono); const w = g.measureText(text).width; if (w > max) font(size = size * max / w, mono); return size; };
 const wrap = (text, size, max, most = 3) => { for (; ; size *= .92) { font(size); const lines = ['']; for (const w of text.split(/\s+/)) { const t = (lines.at(-1) + ' ' + w).trim(); if (g.measureText(t).width > max && lines.at(-1)) lines.push(w); else lines[lines.length - 1] = t; } if ((lines.length <= most && lines.every(l => g.measureText(l).width <= max)) || size < 16 * U) return [lines, size]; } };
-const count = (v, k, plain) => { const x = v * k, d = v % 1 ? 1 : 0; return plain ? String(Math.round(x)) : x.toLocaleString(S.lang === 'en' ? 'en-US' : 'fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/[\u202f\u00a0]/g, ' '); };
+const count = (v, k, plain) => { const x = v * k, d = v % 1 ? 1 : 0; return plain ? String(Math.round(x)) : x.toLocaleString(({ en: 'en-US', de: 'de-DE', es: 'de-DE', it: 'de-DE', pt: 'de-DE' })[S.lang] || 'fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/[\u202f\u00a0]/g, ' '); };
 
 window.boot = async (w, h) => {
   W = w; H = h; U = Math.min(W, H) / 1080; tall = H > W; out = document.createElement('canvas'); out.width = W; out.height = H; g = out.getContext('2d', { alpha: false });

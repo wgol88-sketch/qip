@@ -212,6 +212,11 @@ class Kit(unittest.TestCase):
         finally:
             media.http, media.PAUSE = old
 
+    def test_german_sentences(self):
+        from studio import split_sentences
+        self.assertEqual(split_sentences("Am 7. Dezember 1941 sank sie. Das Schiff wog ca. 32.600 Tonnen, z. B. mehr als andere. Der 2. Weltkrieg begann. Es waren nur 12. Dann kam Dr. Müller. Wilhelm II. war dort."),
+                         ["Am 7. Dezember 1941 sank sie.", "Das Schiff wog ca. 32.600 Tonnen, z. B. mehr als andere.", "Der 2. Weltkrieg begann.", "Es waren nur 12.", "Dann kam Dr. Müller.", "Wilhelm II. war dort."])
+
     def test_chapters(self):
         from docstudio import parse_chapters, split_shots
         from studio import split_sentences
