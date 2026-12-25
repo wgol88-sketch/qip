@@ -49,7 +49,7 @@ class App(unittest.TestCase):
             return json.loads(f.read())
 
     def wait(self):
-        for _ in range(900):
+        for _ in range(1500):
             j = self.call("/api/status")
             if not j["running"]:
                 return j

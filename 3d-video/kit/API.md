@@ -67,7 +67,10 @@ grass sand snow asphalt glass water fire light, or `'#hex'`, or `{color, metal, 
 
 - One real, correct mechanism built from 25-80 pieces, readable at a glance. Get the geometry right first: parts touch, are supported, and move the way they do in reality.
 - 1 unit = about 1 m for rooms and vehicles; scale small devices up to 2-6 units. Keep everything within about 60 units.
+- **Understood at first sight.** One action per shot. The part that acts fills at least a third of the frame; for a huge object (ship, bridge, dam) build only the section that matters, cut open, instead of showing all of it from far away.
+- Keep the viewer oriented: the same side of the object faces the camera through the explanation, and a new angle still shows something from the shot before. Exaggerate small bends, gaps and movements until they are obvious.
+- Show the state before, the action, then hold the result for a moment. Forces and pressure are thick arrows or a visible push, never thin lines or abstract waves.
 - Every shot shows what its line says, and something important moves in it. Cause before effect: start motion where the word is spoken.
-- Vary the framing: wide, close-up, inside view, back to wide. Change direction by at least 30 degrees between cuts. Open sides, `ghost` or cut pipes for anything internal.
+- Vary the framing between cuts mainly by distance: whole object, the acting part up close, inside view, whole object again. Open sides, `ghost` or cut pipes for anything internal.
 - Bright subject against a calm background. Orange belongs to the one part being explained. At most 2-3 labels per shot and a title in about half of the shots.
 - For abstract ideas (psychology, economics) build a physical metaphor: people, doors, scales, paths, machines.

@@ -26,6 +26,14 @@ MAX_REPAIRS = 3   # спроб полагодити код, який не зап
 MAX_REVIEWS = 2   # переглядів власних кадрів
 
 
+# Глядач має зрозуміти з першого разу: один предмет, одна думка, одна нова дія на кадр.
+CLEAR = """Clarity comes first. The viewer knows nothing about the subject, watches once and cannot rewind.
+One object, one question, one cause-and-effect chain of 3-5 steps from start to finish. Drop every fact that is not a link in that chain, however interesting: rival theories, exceptions, second examples, test dates, comparisons, secondary effects.
+First say in plain words what the object is and what should normally happen, then what goes wrong or what is hidden. Each sentence adds one new thing that can be seen, and it begins from what the previous sentence just showed.
+Everyday words. If a technical term is unavoidable, show the thing first and name it after. Compare anything huge or invisible with something from daily life when that is accurate. At most two numbers a minute.
+After the last step say the whole idea once more in one short sentence that a twelve-year-old could repeat."""
+
+
 class BrainError(Exception):
     pass
 
@@ -167,11 +175,12 @@ Verified facts, the only ones you may state as fact:
 {facts}
 
 The whole video is one 3D animation of objects, mechanisms and simple figures, so every sentence must describe something that can be built and moved.
-Explain the mechanism in the true order of cause and effect. Leave out side facts that would need a completely different set.
+{CLEAR}
+If the facts say something is only possible or disputed, choose wording that is true without a detour.
 The first sentence must make a stranger stop scrolling: a concrete situation or contradiction, not a greeting or a promise.
 Each part creates a question that the next one answers. The last line lands the payoff.
 Length: about {words} words, never above {round(words * 1.1)}. Numbers as a narrator would read them.""",
-                         obj(titles=list_(text_(f"honest, curiosity-driven title in {language}; give 3")), plot=text_("the storyline in 2-3 sentences, in Ukrainian"),
+                         obj(idea=text_("the one thing the viewer will understand, one plain sentence"), steps=list_(text_("one link of the chain: what is seen and what it causes; 3-5 in all")), titles=list_(text_(f"honest, curiosity-driven title in {language}; give 3")), plot=text_("the storyline in 2-3 sentences, in Ukrainian"),
                              script=text_("the narration"), description=text_(f"2-3 sentence video description in {language}")))
         text = draft["script"].strip()
 
@@ -258,7 +267,8 @@ Facts you can rely on for the construction:
             stage("Claude будує 3D-сцену")
             code = self.code(self.ask(self.system(), brief + """
 
-First work out for yourself how the real thing is built, the positions of its parts and how they touch. Then write the module.
+First work out for yourself how the real thing is built, the positions of its parts and how they touch. Then plan the film for somebody who has never seen it: with the sound off, the pictures alone must tell what happens and why.
+Then write the module.
 Answer with one ```js code block containing the complete module and nothing else."""))
         return self.polish(brief, code, check, stage, keep)
 
@@ -314,6 +324,7 @@ Automatic checks found:
 {issues}
 
 Judge it as a demanding director. For each shot: does the picture show exactly what the line says, at the moment it says it? Is the mechanism physically right: parts connected, supported, not passing through each other?
+Would a viewer who knows nothing understand each step, even with the sound off? If two things happen at once, a cause is not seen before its effect, or the acting part is small, simplify that shot and move closer.
 Is the subject large, unobstructed and easy to recognise? Is anything empty, floating, cropped, too dark, or the same as the shot before? Do labels point at the right part?
 Fix the real problems, the most serious first. Do not polish what already works.""", res["sheets"])
             except BrainError as e:

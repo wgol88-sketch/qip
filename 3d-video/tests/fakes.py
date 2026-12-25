@@ -95,7 +95,7 @@ elif text.startswith("Research"):
     out = {"facts": ["The lift was shown in 1854 (Patent)"], "sources": [{"title": "Patent", "url": "https://patents.google.com/x"}, {"title": "Invented", "url": "https://nowhere.example/"}]}
 elif text.startswith("Write the narration"):
     assert "1854" in text
-    out = {"titles": ["T1", "T2", "T3"], "plot": "Сюжет", "description": "D", "script": "In today's world, lifts matter. It was shown in 1854. The platform stayed exactly where it was, high above the crowd."}
+    out = {"idea": "I", "steps": ["S"], "titles": ["T1", "T2", "T3"], "plot": "Сюжет", "description": "D", "script": "In today's world, lifts matter. It was shown in 1854. The platform stayed exactly where it was, high above the crowd."}
 elif text.startswith("Edit this narration"):
     out = {"script": "In today's world, lifts hold you up. It was shown in 1854. Everybody clapped." if count("edit") == 1 else "They paid 999 dollars."}
 elif text.startswith("Compare"):

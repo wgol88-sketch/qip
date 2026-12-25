@@ -315,10 +315,18 @@ class DocMixin:
         self.dir(sub["id"]).mkdir(parents=True, exist_ok=True)
         if q.get("opens"):
             sub["notes"] += f"\nshots[0] opens a new chapter: its on-screen title is «{q['opens']}»."
-        done = next((self.dir(x["id"]) / "scene.js" for x in reversed(p["inserts"]) if x["state"] == "ready"), None)
-        if done and done.exists():  # той самий корабель має виглядати однаково в усіх сценах
-            sub["notes"] += ("\nAnother scene of the same film is below. When the same object appears again, reuse its builder functions, proportions, colours and light, so viewers recognise it. "
-                             f"Build new sets, camera moves and events for these lines; do not repeat its shots.\n```js\n{done.read_text(encoding='utf-8')}```")
+        if p.get("share") == 1:
+            sub["notes"] += ("\nChapters of the film: " + "; ".join(f"{n + 1}. {c['title']}" for n, c in enumerate(p["chapters"])) + f". This scene belongs to chapter {shots[0]['ch'] + 1}."
+                             "\nIf the film is set inside one vehicle, ship or building, it is a cutaway open on the side that faces the camera, with the compartments in their real order. "
+                             "Show the whole of it for a moment with the compartment of this chapter lit, then move in and stay close. Build only this compartment in detail; the others stay simple. "
+                             "The crew are the same few figures in the same colours in every scene, at their stations and with something in their hands, never standing idle.")
+        # той самий корабель має виглядати однаково в усіх сценах: перша сцена є зразком, остання показує, до чого дійшли
+        ready = [f for x in p["inserts"] if x["state"] == "ready" and (f := self.dir(x["id"]) / "scene.js").exists()]
+        if ready:
+            sub["notes"] += ("\nEarlier scenes of the same film are below; the first one is the master. When the same object, room or person appears again, reuse its builder functions, proportions, colours and light, so viewers recognise it. "
+                             "Build new sets, camera moves and events for these lines; do not repeat earlier shots.")
+            for f in dict.fromkeys([ready[0], ready[-1]]):
+                sub["notes"] += f"\n```js\n{f.read_text(encoding='utf-8')}```"
         try:
             self.scene(sub)
             q["state"] = "ready"
