@@ -1,0 +1,39 @@
+1
+00:00:00,500 --> 00:00:07,302
+Northfield, Minnesota, 1876. Robbers order a bank clerk to open the safe.
+
+2
+00:00:07,652 --> 00:00:10,580
+He says he can't. It's on a time lock.
+
+3
+00:00:10,929 --> 00:00:15,596
+You can force a combination out of a man. You can't threaten a clock.
+
+4
+00:00:15,946 --> 00:00:20,323
+Look behind the door. Turning the wheel pulls these steel bolts back.
+
+5
+00:00:20,672 --> 00:00:22,768
+But one small bar stands in the way.
+
+6
+00:00:23,118 --> 00:00:30,370
+At closing time, the banker winds three clocks. Fifteen hours each. Then he shuts the door.
+
+7
+00:00:32,320 --> 00:00:39,430
+All night, the dials count down. Enter the right combination at midnight, and the bolts still hit the bar.
+
+8
+00:00:40,381 --> 00:00:47,387
+By morning, a dial reaches zero. Its pin pushes the bar down. Now the bolts slide free.
+
+9
+00:00:48,637 --> 00:00:56,664
+Why three clocks? Because if a single clock stopped, the bank would be locked out too. Any one of them can open the door.
+
+10
+00:00:57,414 --> 00:01:03,819
+And that safe in Northfield? It was unlocked the whole time. The robbers never even checked.
