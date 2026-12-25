@@ -15,12 +15,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from script_writer import FORMATS, ScriptWriter
 from tts_worker import RATE, read_wav, write_wav
 
 BASE_DIR = Path(__file__).resolve().parent
 VIDEO_DIR = Path(os.environ.get("FOTOSTUDIO_VIDEO", Path.home() / "Movies" / "VideoStudio"))
 PEXELS = os.environ.get("FOTOSTUDIO_PEXELS_ROOT", "https://api.pexels.com")
 PIXABAY = os.environ.get("FOTOSTUDIO_PIXABAY_ROOT", "https://pixabay.com")
+COMMONS = os.environ.get("FOTOSTUDIO_COMMONS_ROOT", "https://commons.wikimedia.org")
 FPS = 30
 GAP = 0.18          # пауза між реченнями
 TAIL = 0.6          # запас у кінці
@@ -126,6 +128,44 @@ def search_pixabay(key, query, portrait):
     return items
 
 
+def photos_pexels(key, query, portrait):
+    q = urllib.parse.urlencode({"query": query, "per_page": 6, "orientation": "portrait" if portrait else "landscape"})
+    return [{"id": f"pexels-photo-{v['id']}", "photo": True, "thumb": v["src"].get("medium"), "duration": 0,
+             "files": [(v.get("width", 0), v.get("height", 0), v["src"].get("large2x") or v["src"]["original"])],
+             "page": v.get("url", ""), "author": v.get("photographer", ""), "source": "Pexels фото"}
+            for v in json.loads(http(f"{PEXELS}/v1/search?{q}", {"Authorization": key})).get("photos", []) if v.get("src")]
+
+
+def photos_pixabay(key, query, portrait):
+    q = urllib.parse.urlencode({"key": key, "q": query[:100], "per_page": 6, "safesearch": "true", "image_type": "photo",
+                                "orientation": "vertical" if portrait else "horizontal"})
+    return [{"id": f"pixabay-photo-{v['id']}", "photo": True, "thumb": v.get("webformatURL"), "duration": 0,
+             "files": [(v.get("imageWidth", 0), v.get("imageHeight", 0), v["largeImageURL"])],
+             "page": v.get("pageURL", ""), "author": v.get("user", ""), "source": "Pixabay фото"}
+            for v in json.loads(http(f"{PIXABAY}/api/?{q}")).get("hits", []) if v.get("largeImageURL")]
+
+
+def photos_commons(_key, query, _portrait):
+    """Архівні фото Wikimedia Commons: лише суспільне надбання, CC0 та CC BY."""
+    q = urllib.parse.urlencode({
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 12,
+        "gsrsearch": f"{query} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1280})
+    pages = (json.loads(http(f"{COMMONS}/w/api.php?{q}")).get("query") or {}).get("pages", {})
+    items = []
+    for v in sorted(pages.values(), key=lambda v: v.get("index", 0)):
+        info = (v.get("imageinfo") or [{}])[0]
+        meta = {k: re.sub(r"<[^>]+>", "", str(x.get("value", ""))).strip() for k, x in (info.get("extmetadata") or {}).items()}
+        lic = meta.get("LicenseShortName", "")
+        if not re.match(r"(?i)(public domain|pd\b|cc0|cc[ -]by[ -]\d)", lic) or info.get("mime") not in ("image/jpeg", "image/png"):
+            continue
+        if min(info.get("width", 0), info.get("height", 0)) < 500 or not info.get("thumburl"):
+            continue
+        items.append({"id": f"commons-{v['pageid']}", "photo": True, "duration": 0, "source": "Wikimedia Commons",
+                      "thumb": info["thumburl"].replace("/1280px-", "/330px-"), "files": [(info["width"], info["height"], info["thumburl"])],
+                      "page": info.get("descriptionurl", ""), "author": f"{meta.get('Artist', '')[:80] or 'автор невідомий'} ({lic})"})
+    return items
+
+
 def pick_file(files, w, h):
     """Найменший файл, якого вистачає для кадру без розтягування; якщо такого немає, найбільший."""
     enough = [f for f in files if f[0] >= w and f[1] >= h]
@@ -149,6 +189,22 @@ def ffmpeg(*args):
                        capture_output=True, text=True)
     if r.returncode:
         raise VideoError("ffmpeg: " + r.stderr.strip()[-600:])
+
+
+def fit_photo(src, size, out):
+    """Готує фото під кадр. Якщо обрізка з'їла б багато, ціле фото лягає на розмите тло."""
+    from PIL import Image, ImageFilter, ImageOps
+    img = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+    W, H = size
+    if min(W / H, img.width / img.height) / max(W / H, img.width / img.height) >= 0.6:
+        img = ImageOps.fit(img, size, Image.LANCZOS, centering=(0.5, 0.4))
+    else:
+        back = ImageOps.fit(img, (W // 8, H // 8), Image.BILINEAR).filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * 0.45))
+        back = back.resize(size, Image.BICUBIC)
+        front = ImageOps.contain(img, (int(W * 0.94), int(H * 0.86)), Image.LANCZOS)
+        back.paste(front, ((W - front.width) // 2, int((H - front.height) * 0.42)))
+        img = back
+    img.save(out, quality=93)
 
 
 # ---------- субтитри ----------
@@ -398,6 +454,51 @@ class VideoStudio:
                 self.cancelled.wait(6 * (attempt + 1))
         raise error
 
+    def google(self, prompt):
+        """Відповідь Gemini з пошуком Google: (текст, джерела)."""
+        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]}
+        try:
+            data = self.gemini(self.text_model(), "generateContent", body)["candidates"][0]
+        except Exception as e:
+            self.log(f"⚠️ Пошук Google недоступний ({str(e).splitlines()[0]}). Пишу зі знань моделі.")
+            body.pop("tools")
+            data = self.gemini(self.text_model(), "generateContent", body)["candidates"][0]
+        text = "".join(x.get("text", "") for x in (data.get("content") or {}).get("parts", []) if not x.get("thought")).strip()
+        if not text:
+            raise VideoError("Gemini не знайшла фактів за цією темою. Опишіть її конкретніше.")
+        sources, seen = [], set()
+        for c in (data.get("groundingMetadata") or {}).get("groundingChunks", []):
+            web = c.get("web") or {}
+            if web.get("uri") and web["uri"] not in seen:
+                seen.add(web["uri"])
+                sources.append({"title": web.get("title") or web["uri"], "url": web["uri"]})
+        return text, sources
+
+    def write_script(self, body):
+        lang = body["lang"]
+        names = {"en": "English", "es": "Spanish", "de": "German", "ru": "Russian", "fr": "French", "it": "Italian",
+                 "pt": "Portuguese", "uk": "Ukrainian"}
+        result = ScriptWriter(self.ask, self.google, self.stage, self.log).write(
+            body["topic"], lang, names[lang], body["seconds"], body["format"], body["notes"])
+        VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+        (VIDEO_DIR / "last_script.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+        return result
+
+    def start_script(self, body):
+        topic = (body.get("topic") or "").strip()[:500]
+        if not topic:
+            raise VideoError("Напишіть тему.")
+        self.start(None, self.write_script, {
+            "topic": topic, "lang": body.get("lang") if body.get("lang") in LANGS else "en",
+            "seconds": max(20, min(900, int(body.get("seconds") or 60))), "notes": (body.get("notes") or "").strip()[:2000],
+            "format": body.get("format") if body.get("format") in FORMATS else "free"})
+
+    def last_script(self):
+        try:
+            return json.loads((VIDEO_DIR / "last_script.json").read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
     def plan(self, p):
         self.stage("Придумую, що показати")
         scenes = p["scenes"]
@@ -411,8 +512,8 @@ Desired image style: {p['style'] or 'cinematic, realistic, natural light'}
 
 Return a JSON array with exactly {len(scenes)} objects in order:
 {{"i": scene number,
- "kind": "video" if real stock footage of this could plausibly exist on Pexels, otherwise "image" (specific historical events, named people or places, rare machines, fantasy, inner workings),
- "queries": 3 English stock search queries of 2-4 words, from most specific to broader, naming visible things and actions, never abstract ideas,
+ "kind": "video" if real stock footage of this could plausibly exist on Pexels; "archive" for named historical people, places, events, documents and machines likely to have a real photo or engraving on Wikimedia Commons; "photo" when a still stock photo suits better than motion; "image" only for what nobody could have photographed (fantasy, inner workings, reconstructed moments),
+ "queries": 3 English search queries of 2-4 words, from most specific to broader, naming visible things and actions, never abstract ideas; for "archive" use proper names,
  "image_prompt": one detailed English prompt for a still picture: subject, setting, period, light, camera; keep recurring people and places consistent between scenes; no text in the picture}}
 
 Show what the sentence means in the context of the whole story. Avoid repeating the same visual."""
@@ -425,35 +526,38 @@ Show what the sentence means in the context of the whole story. Avoid repeating 
             raise VideoError(f"Не вдалося скласти сцени: {e}")
         for i, s in enumerate(scenes):
             x = plan.get(i, {})
-            s["kind"] = "image" if x.get("kind") == "image" else "video"
+            s["kind"] = x.get("kind") if x.get("kind") in ("image", "photo", "archive") else "video"
             s["queries"] = [str(q)[:80] for q in (x.get("queries") or []) if q][:3]
             s["prompt"] = str(x.get("image_prompt") or s["text"])
 
     # --- пошук картинки для сцени
-    def search(self, queries, aspect):
+    def search(self, queries, aspect, kind="video"):
         cfg, found, seen, errors = self.cfg(), [], set(), []
-        providers = [(f, cfg.get(k)) for f, k in ((search_pexels, "pexels_key"), (search_pixabay, "pixabay_key"))
-                     if cfg.get(k)]
+        video = [("Pexels", search_pexels, cfg.get("pexels_key")), ("Pixabay", search_pixabay, cfg.get("pixabay_key"))]
+        photo = [("Pexels", photos_pexels, cfg.get("pexels_key")), ("Pixabay", photos_pixabay, cfg.get("pixabay_key"))]
+        commons = [("Wikimedia", photos_commons, "-")]
+        providers = [p for p in {"video": video + photo, "photo": photo + video, "archive": commons + photo + video}.get(
+            kind, video + photo + commons) if p[2]]
+        each = 6 if len(providers) == 1 else 4 if kind != "any" else 3
         for q in queries:
-            for fn, key in providers:
+            for name, fn, key in providers:
                 try:
                     items = fn(key, q, aspect == "9:16")
                 except urllib.error.HTTPError as e:
-                    name = "Pexels" if fn is search_pexels else "Pixabay"
                     errors.append(f"{name}: " + ("перевірте ключ" if e.code in (400, 401, 403) else f"помилка {e.code}"))
                     continue
                 except Exception as e:
                     errors.append(str(e))
                     continue
-                for it in items[:5]:
+                for it in items[:each]:
                     if it["id"] not in seen:
                         seen.add(it["id"])
                         found.append(it)
-            if len(found) >= 10:
+            if len(found) >= 12:
                 break
         for e in sorted(set(errors)):
             self.log("⚠️ " + e)
-        return found[:12]
+        return found[:16]
 
     def rank(self, scene, context, items):
         """Gemini дивиться на кадри знайдених кліпів і оцінює відповідність 0–10."""
@@ -485,13 +589,14 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
                 shown[n]["score"] = max(0, min(10, float(x.get("score", 0))))
 
     def find(self, p, s):
-        s["options"] = self.search(s["queries"], p["aspect"]) if s["queries"] else []
+        s["options"] = self.search(s["queries"], p["aspect"], s["kind"]) if s["queries"] else []
         if s["options"]:
             try:
                 self.rank(s, p["text"], s["options"])
             except Exception as e:
                 self.log(f"⚠️ Не вдалося оцінити кліпи: {e}")
-            s["options"].sort(key=lambda o: -o.get("score", 0))
+            # за рівної відповідності рухоме відео краще за фото, крім сцен, де потрібне саме фото
+            s["options"].sort(key=lambda o: -o.get("score", 0) - (0.9 if s["kind"] == "video" and not o.get("photo") else 0))
 
     def make_image(self, p, s):
         style = p["style"] or "cinematic, realistic, natural light"
@@ -503,29 +608,31 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
 
     def use_clip(self, p, s, item):
         w, h = SIZES[p["aspect"]]
-        name = f"{item['id']}.mp4"
+        photo = bool(item.get("photo"))
+        name = item["id"] + (".jpg" if photo else ".mp4")
         path = self.dir(p["id"]) / name
         if not path.exists():
             tmp = path.with_suffix(".part")
-            tmp.write_bytes(http(pick_file(item["files"], w, h)[2], timeout=180))
+            tmp.write_bytes(http(item["files"][0][2] if photo else pick_file(item["files"], w, h)[2], timeout=180))
             tmp.replace(path)
-        s["media"] = {"type": "video", "file": name, "id": item["id"], "source": item["source"], "author": item["author"],
+        s["media"] = {"type": "image" if photo else "video", "file": name, "id": item["id"], "source": item["source"], "author": item["author"],
                       "page": item["page"], "score": item.get("score")}
 
     def visuals(self, p):
         scenes, n = p["scenes"], 0
         cfg = self.cfg()
-        if cfg.get("pexels_key") or cfg.get("pixabay_key"):
-            todo = [s for s in scenes if s["kind"] == "video"]
+        stock = cfg.get("pexels_key") or cfg.get("pixabay_key")
+        todo = [s for s in scenes if s["kind"] == "archive" or (stock and s["kind"] != "image")]
+        if todo:
             with ThreadPoolExecutor(3) as pool:
                 for _ in pool.map(lambda s: self.find(p, s), todo):
                     n += 1
-                    self.stage("Шукаю стокові відео", n, len(todo))
-        else:
-            self.log("Немає ключа Pexels чи Pixabay: усі сцени будуть картинками.")
+                    self.stage("Шукаю відео та фото", n, len(todo))
+        if not stock:
+            self.log("Немає ключа Pexels чи Pixabay: буде лише архів Wikimedia та картинки.")
         used, images = set(), []
         for i, s in enumerate(scenes):
-            self.stage("Завантажую відео", i, len(scenes))
+            self.stage("Завантажую відео та фото", i, len(scenes))
             fresh = [o for o in s.get("options", []) if o["id"] not in used]
             rated = any("score" in o for o in fresh)
             best = next((o for o in fresh if not rated or o.get("score", 0) >= MIN_SCORE), None)
@@ -544,7 +651,7 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
                 self.make_image(p, s)
             except Exception as e:
                 self.log(f"⚠️ Сцена {i + 1}: картинка не вийшла. {str(e).splitlines()[0]}")
-                options = [o for o in fresh if o["id"] not in used] or (self.search(s["queries"], p["aspect"]) if s["queries"] else [])
+                options = [o for o in fresh if o["id"] not in used] or (self.search(s["queries"], p["aspect"], "any") if s["queries"] else [])
                 options = [o for o in options if o["id"] not in used] or options
                 if options:
                     s.setdefault("options", options)
@@ -596,9 +703,10 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={FPS},setsar=1", *enc, out)
         else:
             z = f"1+0.10*on/{frames}" if i % 2 == 0 else f"1.10-0.10*on/{frames}"
-            ffmpeg("-i", d / m["file"], "-vf",
-                   f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
-                   f"zoompan=z='{z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps={FPS},setsar=1", *enc, out)
+            still = d / f"still{i:03}.jpg"
+            fit_photo(d / m["file"], (w * 2, h * 2), still)
+            ffmpeg("-i", still, "-vf", f"zoompan=z='{z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps={FPS},setsar=1", *enc, out)
+            still.unlink(missing_ok=True)
         return out
 
     def captions(self, p):
@@ -673,7 +781,9 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
         for c in clips:
             c.unlink(missing_ok=True)
         credits = sorted({f"{m['source']}: {m.get('author') or 'автор не вказаний'}: {m.get('page', '')}"
-                          for s in scenes if (m := s.get("media")) and m["type"] == "video" and m.get("page")})
+                          for s in scenes if (m := s.get("media")) and m.get("page")})
+        if p.get("sources"):
+            credits += ["", "Джерела фактів:"] + [f"{x['title']}: {x['url']}" for x in p["sources"]]
         (d / "credits.txt").write_text("\n".join(credits), encoding="utf-8")
         p["video"], p["built"] = name, time.time()
         self.save(p)
@@ -695,13 +805,15 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
                 scenes.append({"text": " ".join(words[:n]), "n": n})
                 words = words[n:]
         p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "created": time.time(),
-             "title": sentences[0][:60], "text": text, "lang": lang,
+             "title": (body.get("title") or sentences[0]).strip()[:80], "text": text, "lang": lang,
              "aspect": body.get("aspect") if body.get("aspect") in SIZES else "9:16",
              "voice": self.voice(body.get("voice")), "voice_style": (body.get("voice_style") or "").strip()[:300],
              "style": (body.get("style") or "").strip()[:300], "image_model": body.get("image_model"),
              "captions": bool(body.get("captions", True)),
              "accent": body.get("accent") if re.fullmatch(r"#[0-9a-fA-F]{6}", body.get("accent") or "") else "#ffd83d",
-             "sentences": sentences, "scenes": scenes}
+             "sentences": sentences, "scenes": scenes,
+             "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]}
+                         for x in body.get("sources") or [] if isinstance(x, dict)][:30]}
         music = body.get("music")
         if music:
             src = VIDEO_DIR / "tmp" / Path(music).name
@@ -747,7 +859,7 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
                 if not q:
                     raise VideoError("Введіть, що шукати.")
                 self.stage("Шукаю відео")
-                found = self.search([q], p["aspect"])
+                found = self.search([q], p["aspect"], "any")
                 if not found:
                     raise VideoError("Нічого не знайдено. Спробуйте простіші слова англійською.")
                 s["options"] = found
@@ -778,7 +890,7 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
         p.pop("words", None)
         p.pop("voice", None)
         for s in p["scenes"]:
-            s["options"] = [{k: o.get(k) for k in ("id", "thumb", "score", "source", "author", "duration")}
+            s["options"] = [{k: o.get(k) for k in ("id", "thumb", "score", "source", "author", "duration", "photo")}
                             for o in s.get("options", [])]
         return p
 

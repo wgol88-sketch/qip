@@ -78,6 +78,16 @@ class Fake(BaseHTTPRequestHandler):
             return self.send({"videos": [{"id": n * 10 + i, "image": self.base() + "/t.jpg", "duration": 2, "url": "https://pexels/x",
                                           "user": {"name": "Ann"}, "video_files": [{"width": 270, "height": 480, "link": self.base() + "/v.mp4"}]}
                                          for i in range(3)]})
+        if self.path.startswith("/v1/search"):
+            return self.send({"photos": [{"id": n, "width": 1500, "height": 1000, "url": "https://pexels/p", "photographer": "Pho",
+                                          "src": {"medium": self.base() + "/t.jpg", "large2x": self.base() + "/w.jpg"}}]})
+        if self.path.startswith("/api/?"):
+            return self.send({"hits": []})
+        if self.path.startswith("/w/api.php"):
+            page = lambda i, lic: {"pageid": i, "index": i, "imageinfo": [{"width": 1500, "height": 1000, "mime": "image/jpeg",
+                                   "thumburl": self.base() + "/w.jpg", "descriptionurl": "https://commons/x",
+                                   "extmetadata": {"LicenseShortName": {"value": lic}, "Artist": {"value": "<a>Jet Lowe</a>"}}}]}
+            return self.send({"query": {"pages": {"1": page(1, "CC BY-SA 4.0"), "2": page(2, "Public domain"), "3": page(3, "Fair use")}}})
         if self.path.startswith("/api/videos/"):
             return self.send({"hits": [{"id": n, "duration": 2, "pageURL": "https://pixabay/x", "user": "Bob",
                                         "videos": {"medium": {"url": self.base() + "/v.mp4", "width": 480, "height": 270, "thumbnail": self.base() + "/t.jpg"}}}]})
@@ -93,9 +103,24 @@ class Fake(BaseHTTPRequestHandler):
             raw = base64.b64encode((Path(self.root) / "i.jpg").read_bytes()).decode()
             return self.send({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": raw}}]}}]})
         assert "gemini-9.5-flash:" in self.path, self.path
-        if "picture editor" in text:
+        if body.get("tools"):
+            return self.send({"candidates": [{"content": {"parts": [{"text": "The raid was on September 7, 1876."}]}, "groundingMetadata": {
+                "groundingChunks": [{"web": {"uri": "https://occ.gov/x", "title": "occ.gov"}}, {"web": {"uri": "https://occ.gov/x", "title": "occ.gov"}}]}}]})
+        if "Write the narration" in text:
+            assert "September 7, 1876" in text
+            out = {"titles": ["T1", "T2", "T3"], "plot": "Сюжет", "description": "D",
+                   "script": "In today's world, safes matter. The raid was in 1876. It was open."}
+        elif "sounds like one particular person" in text:
+            Fake.edits = getattr(Fake, "edits", 0) + 1
+            assert "in today's world" in text.lower()
+            # друга правка вигадує число, її треба відкинути
+            out = {"script": "In today's world, safes matter. The raid was in 1876. Nobody tried the door." if Fake.edits == 1
+                   else "The raid was in 1876. They stole 999 dollars."}
+        elif "Compare the narration" in text:
+            out = [{"claim": "Nobody tried the door", "problem": "Немає в джерелах"}]
+        elif "picture editor" in text:
             n = int(re.search(r"exactly (\d+) objects", text).group(1))
-            out = [{"i": i, "kind": "image" if i == 1 else "video", "queries": ["old safe", "bank"], "image_prompt": f"picture {i}"} for i in range(n)]
+            out = [{"i": i, "kind": {1: "image", 2: "archive"}.get(i, "video"), "queries": ["old safe", "bank"], "image_prompt": f"picture {i}"} for i in range(n)]
         else:
             frames = sum("inline_data" in p for p in parts)
             low = "This scene: \"The robbers" in text       # для цієї сцени сток не підходить
@@ -108,6 +133,7 @@ def serve(root, ffmpeg):
     run = lambda *a: subprocess.run([ffmpeg, "-v", "error", "-y", *a], check=True)
     run("-f", "lavfi", "-i", "testsrc2=s=270x480:r=25:d=1", "-pix_fmt", "yuv420p", f"{root}/v.mp4")
     run("-f", "lavfi", "-i", "mandelbrot=s=768x1344", "-frames:v", "1", f"{root}/i.jpg")
+    run("-f", "lavfi", "-i", "mandelbrot=s=1500x1000", "-frames:v", "1", f"{root}/w.jpg")
     run("-f", "lavfi", "-i", "testsrc=s=160x284", "-frames:v", "1", f"{root}/t.jpg")
     run("-f", "lavfi", "-i", "sine=220:d=3", f"{root}/m.mp3")
     s = ThreadingHTTPServer(("127.0.0.1", 0), Fake)

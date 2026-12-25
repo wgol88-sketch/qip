@@ -162,7 +162,7 @@ flow = FlowBot(CONFIG_DIR / "chrome-profile", OUTPUT_DIR, save_images, load_conf
 
 
 # ---------- відео з тексту ----------
-from video_studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, VideoError, VideoStudio  # noqa: E402
+from video_studio import FORMATS, LANGS, SAMPLES, SIZES, VIDEO_DIR, VideoError, VideoStudio  # noqa: E402
 
 
 def gemini_models():
@@ -243,10 +243,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/video/info":
             cfg = load_config()
             return self._json({"voices": studio.voices(), "langs": {k: v[0] for k, v in LANGS.items()},
-                               "aspects": list(SIZES), "models": MODELS, "has_key": bool(api_key()),
+                               "formats": {k: v[0] for k, v in FORMATS.items()}, "aspects": list(SIZES), "models": MODELS, "has_key": bool(api_key()),
                                "has_pexels": bool(cfg.get("pexels_key")), "has_pixabay": bool(cfg.get("pixabay_key"))})
         if path == "/api/video/status":
             return self._json(studio.job)
+        if path == "/api/video/script":
+            return self._json({"script": studio.last_script()})
         if path == "/api/video/projects":
             return self._json(studio.projects())
         if path == "/api/video/project":
@@ -262,7 +264,11 @@ class Handler(BaseHTTPRequestHandler):
             if not api_key():
                 raise VideoError("Спершу додайте ключ Gemini в налаштуваннях.")
             return self._json({"id": studio.create(body)})
-        if path == "/api/video/scene":
+        if path == "/api/video/script":
+            if not api_key():
+                raise VideoError("Спершу додайте ключ Gemini в налаштуваннях.")
+            studio.start_script(body)
+        elif path == "/api/video/scene":
             studio.edit_scene(body)
         elif path == "/api/video/build":
             studio.rebuild(body)

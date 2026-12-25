@@ -42,6 +42,10 @@
   .opt { padding:0; border:1px solid var(--line); background:#0f1012; color:var(--muted); border-radius:8px; overflow:hidden; cursor:pointer; font:inherit; font-size:11px; }
   .opt .pic { max-height:150px; } .opt span { display:block; padding:4px; } .opt.on { border-color:var(--accent); }
   .empty { color:var(--muted); max-width:46ch; margin:16vh auto 0; }
+  .block { display:flex; flex-direction:column; gap:12px; background:#1d1f24; border-radius:12px; padding:14px; }
+  .script { max-width:72ch; margin-bottom:26px; } .script h3 { font-size:13px; margin:18px 0 4px; } .script ul { margin:0; padding-left:18px; }
+  .script .body { font-size:16px; line-height:1.6; white-space:pre-wrap; }
+  .titles { display:flex; flex-direction:column; gap:6px; align-items:flex-start; } .titles button { text-align:left; font-size:14px; } .titles .on { border-color:var(--accent); }
   hr { border:0; border-top:1px solid var(--line); width:100%; margin:2px 0; }
   a { color:var(--accent); }
   .projects { display:flex; flex-direction:column; gap:4px; }
@@ -53,13 +57,22 @@
 <body>
 <aside>
   <div class="top"><h1>🎬 Відео з тексту</h1><span><a class="ghost" href="/">Фото</a> <button class="ghost" id="openKeys">Ключі</button></span></div>
-  <div><label class="t" for="text">Текст, який прозвучить у відео</label>
-    <textarea id="text" rows="9" placeholder="Вставте текст. Хвилина відео: приблизно 140 слів."></textarea>
-    <div class="hint" id="count"></div></div>
   <div class="row">
-    <div><label class="t" for="lang">Мова</label><select id="lang"></select></div>
+    <div><label class="t" for="lang">Мова відео</label><select id="lang"></select></div>
     <div><label class="t" for="aspect">Формат</label><select id="aspect"></select></div>
   </div>
+  <div class="block">
+    <div><label class="t" for="topic">Тема: програма сама напише сценарій</label>
+      <textarea id="topic" rows="2" placeholder="Чому ліфт не падає, якщо перерізати трос"></textarea></div>
+    <div class="row"><div><label class="t" for="format">Сюжет</label><select id="format"></select></div>
+      <div><label class="t" for="secs">Тривалість</label><select id="secs"><option value="30">30 секунд</option><option value="60" selected>1 хвилина</option><option value="180">3 хвилини</option><option value="480">8 хвилин</option></select></div></div>
+    <div><label class="t" for="notes">Побажання (необов'язково)</label><input type="text" id="notes" placeholder="Почати з аварії, без жартів"></div>
+    <label class="check"><input type="checkbox" id="auto"> Одразу зробити відео, без мого перегляду</label>
+    <button class="btn" id="write">Написати сценарій</button>
+  </div>
+  <div><label class="t" for="text">Текст для озвучки: можна вставити свій або виправити</label>
+    <textarea id="text" rows="9" placeholder="Вставте текст. Хвилина відео: приблизно 140 слів."></textarea>
+    <div class="hint" id="count"></div></div>
   <div><label class="t" for="voice">Голос</label>
     <div class="row"><select id="voice"></select><button class="ghost" id="openVoice" style="flex:none">Новий голос</button></div></div>
   <div id="vstyleBox"><label class="t" for="vstyle">Як говорити (англійською, необов'язково)</label>
@@ -83,7 +96,7 @@
     <div class="err" id="jobErr"></div>
     <details><summary>Подробиці</summary><pre id="log"></pre></details>
   </section>
-  <div id="view"><div class="empty"><h2>Вставте текст і натисніть «Створити відео»</h2>Програма озвучить його, підбере відео та картинки й додасть субтитри. Перший запуск довгий, бо завантажуються голосові моделі.</div></div>
+  <div id="view"><div class="empty"><h2>Напишіть тему або вставте свій текст</h2>Програма знайде факти, напише сценарій, озвучить його, підбере відео й фото та додасть субтитри. Перший запуск довгий, бо завантажуються голосові моделі.</div></div>
 </main>
 
 <div class="modal" id="mKeys"><div class="box">
@@ -113,7 +126,7 @@
 <div class="modal" id="mScene"><div class="box">
   <h2 id="scTitle"></h2><div id="scText"></div>
   <div class="opts" id="scOpts"></div>
-  <div><label class="t" for="scQ">Знайти інше відео (англійською)</label><div class="row"><input type="text" id="scQ"><button class="ghost" id="scSearch" style="flex:none">Шукати</button></div></div>
+  <div><label class="t" for="scQ">Знайти інше відео чи фото (англійською)</label><div class="row"><input type="text" id="scQ"><button class="ghost" id="scSearch" style="flex:none">Шукати</button></div></div>
   <div><label class="t" for="scP">Намалювати картинку</label><textarea id="scP" rows="3"></textarea><button class="ghost" id="scDraw" style="margin-top:6px">Намалювати</button></div>
   <div><label class="t" for="scF">Свій файл</label><input type="file" id="scF" accept=".mp4,.mov,.webm,.jpg,.jpeg,.png,.webp"></div>
   <div class="hint" id="scMsg" role="status"></div>
@@ -122,6 +135,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
+let script = null, title = "";
 let info, project = null, dirty = false, scene = -1, polling = false;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path, body) {
@@ -138,6 +152,7 @@ const options = (el, list) => { const old = el.value; el.innerHTML = list.map(([
 async function loadInfo(select) {
   info = await api("info");
   const langs = Object.entries(info.langs);
+  options($("format"), Object.entries(info.formats));
   options($("lang"), langs); options($("vLang"), langs.filter(l => l[0] !== "uk"));
   options($("aspect"), info.aspects.map(a => [a, {"9:16":"9:16 Shorts","16:9":"16:9 YouTube","1:1":"1:1"}[a]]));
   options($("imodel"), info.models.map(m => [m.id, m.name]));
@@ -172,11 +187,13 @@ function render() {
     <div class="side"><h2>${esc(p.title)}</h2>${p.duration ? `<span class="hint">${Math.round(p.duration)} с · ${p.scenes.length} сцен</span>` : ""}
     ${dirty ? '<span class="hint">Сцени змінено. Зберіть відео ще раз.</span>' : ""}
     <button class="btn" id="build">${ready ? (p.video ? "Зібрати ще раз" : "Зібрати відео") : "Продовжити створення"}</button>
+    <button class="ghost" id="reuse">Змінити текст</button>
     ${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>
     <div class="scenes">${p.scenes.map((s, i) => `<div class="scene">${picture(s.media)}<div class="b"><p>${esc(s.text)}</p>
       <span class="hint">${s.media ? esc(s.media.source) + (s.media.score != null ? ` · ${s.media.score}/10` : "") : "ще немає"}</span>
       <button class="ghost" data-scene="${i}" ${p.duration ? "" : "disabled"}>Замінити</button></div></div>`).join("")}</div>`;
   $("build").onclick = () => run(() => api(ready ? "build" : "resume", { id:p.id, captions:$("caps").checked }), () => { dirty = false; });
+  $("reuse").onclick = () => { $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); script = p.sources?.length ? { sources:p.sources } : null; title = p.title; $("text").focus(); };
   if ($("reveal")) $("reveal").onclick = () => api("reveal", { id:p.id });
   document.querySelectorAll("[data-scene]").forEach(b => b.onclick = () => showScene(+b.dataset.scene));
   if (scene >= 0 && $("mScene").classList.contains("on")) showScene(scene);
@@ -193,26 +210,51 @@ async function poll() {
     const text = j.stage + (j.total ? ` ${Math.min(j.done + 1, j.total)}/${j.total}` : "");
     $("stage").textContent = j.running ? text : "Не вдалося завершити"; $("jobErr").textContent = j.error;
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
-    $("log").textContent = j.log.join("\n"); $("go").disabled = j.running;
+    $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running;
     $("scMsg").textContent = $("vMsg").textContent = j.running ? text + "…" : j.error;
     document.querySelectorAll("#mScene button:not([data-close]), #mVoice button:not([data-close]), #build").forEach(b => b.disabled = j.running);
     if (j.running && j.project && project?.id === j.project && j.stage !== last) { last = j.stage; if (!$("mScene").classList.contains("on")) { project = await api("project?id=" + j.project); render(); } }
     if (!j.running) {
       polling = false;
-      if (!j.error && after) after(j.result); after = null;
+      const f = after; after = null;
       if (j.project) await open(j.project); else loadProjects();
+      if (!j.error && f) { f(j.result); if (j.project) render(); }
       return;
     }
     await new Promise(r => setTimeout(r, 700));
   }
 }
+function showScript() {
+  const s = script; project = null; loadProjects();
+  const list = a => `<ul>${a.map(x => `<li>${x}</li>`).join("")}</ul>`, safe = u => /^https?:/.test(u) ? esc(u) : "#";
+  $("view").innerHTML = `<div class="script"><h2>${esc(s.topic)}</h2><span class="hint">${s.words} слів, приблизно ${s.seconds} с</span>
+    ${s.plot ? `<h3>Сюжет</h3><div>${esc(s.plot)}</div>` : ""}
+    <h3>Назва відео</h3><div class="titles">${s.titles.map(t => `<button class="ghost" data-title="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+    <h3>Сценарій</h3><div class="body">${esc(s.script)}</div>
+    <h3>Хуманайзер</h3>${s.style_left.length ? list(s.style_left.map(esc)) : `<div>Зауважень немає${s.style_before ? `, виправлено: ${s.style_before}` : ""}.</div>`}
+    <h3>Факти</h3>${s.checks.length ? `<div class="err">Перевірте ці місця:</div>${list(s.checks.map(c => (c.claim ? `«${esc(c.claim)}»: ` : "") + esc(c.problem)))}` : s.sources.length ? "<div>Кожне твердження сценарію є в знайдених фактах.</div>" : '<div class="err">Джерел не знайдено, тому перевірте факти самі.</div>'}
+    ${s.sources.length ? `<h3>Джерела</h3>${list(s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`))}` : ""}
+    ${s.description ? `<h3>Опис для YouTube</h3><div>${esc(s.description)}</div>` : ""}
+    <p class="hint">Текст уже в полі ліворуч. Виправте його там і натисніть «Створити відео».</p></div>`;
+  document.querySelectorAll("[data-title]").forEach(b => { b.classList.toggle("on", b.dataset.title === title); b.onclick = () => { title = b.dataset.title; document.querySelectorAll("[data-title]").forEach(x => x.classList.toggle("on", x === b)); }; });
+}
+function takeScript(s, start) {
+  script = s; title = s.titles[0] || ""; $("text").value = s.script; $("text").oninput(); $("lang").value = s.lang; fillVoices($("voice").value); showScript();
+  if (start) $("go").click();
+}
+$("write").onclick = () => {
+  if (!info.has_key) return $("mKeys").classList.add("on");
+  if (!$("topic").value.trim()) return $("msg").textContent = "Напишіть тему.";
+  const auto = $("auto").checked;
+  run(() => api("script", { topic:$("topic").value, format:$("format").value, seconds:+$("secs").value, notes:$("notes").value, lang:$("lang").value }), s => takeScript(s, auto));
+};
 $("go").onclick = () => {
   if (!info.has_key) return $("mKeys").classList.add("on");
   if (!$("text").value.trim()) return $("msg").textContent = "Вставте текст.";
   run(async () => {
     const m = $("music").files[0];
     const { id } = await api("create", { text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value,
-      style:$("style").value, image_model:$("imodel").value, captions:$("caps").checked, accent:$("accent").value, music: m ? await upload(m) : null });
+      style:$("style").value, image_model:$("imodel").value, captions:$("caps").checked, accent:$("accent").value, music: m ? await upload(m) : null, title: script ? title : "", sources: script ? script.sources : [] });
     dirty = false; await open(id);
   });
 };
@@ -223,7 +265,7 @@ function showScene(i) {
   $("scTitle").textContent = `Сцена ${i + 1}`; $("scText").textContent = s.text;
   if (!$("mScene").classList.contains("on")) { $("scQ").value = s.queries?.[0] || ""; $("scP").value = s.prompt || ""; $("scMsg").textContent = ""; $("scF").value = ""; }
   $("mScene").style.setProperty("--ar", project.aspect.replace(":", "/"));
-  $("scOpts").innerHTML = s.options.map(o => `<button class="opt ${s.media?.id === o.id ? "on" : ""}" data-clip="${esc(o.id)}"><img class="pic" src="${esc(o.thumb)}" alt="Кліп ${esc(o.source)}"><span>${esc(o.source)}${o.score != null ? ` · ${o.score}/10` : ""}</span></button>`).join("");
+  $("scOpts").innerHTML = s.options.map(o => `<button class="opt ${s.media?.id === o.id ? "on" : ""}" data-clip="${esc(o.id)}"><img class="pic" src="${esc(o.thumb)}" alt="${o.photo ? "Фото" : "Відео"} ${esc(o.source)}"><span>${esc(o.source)}${o.score != null ? ` · ${o.score}/10` : ""}</span></button>`).join("");
   $("scOpts").querySelectorAll("[data-clip]").forEach(b => b.onclick = () => edit({ action:"clip", clip:b.dataset.clip }));
   $("mScene").classList.add("on");
 }
@@ -252,7 +294,7 @@ $("vClone").onclick = () => {
 };
 async function chosen(v) { $("lang").value = v.lang; await loadInfo(v.id); $("lang").value = v.lang; fillVoices(v.id); $("mVoice").classList.remove("on"); }
 
-loadInfo().then(loadProjects).then(poll);
+loadInfo().then(loadProjects).then(async () => { const { script:s } = await api("script"); if (s && !$("text").value) takeScript(s); poll(); });
 </script>
 </body>
 </html>

@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import fakes  # noqa: E402
+from script_writer import numbers, robotic  # noqa: E402
 from tts_worker import align  # noqa: E402
 from video_studio import caption_groups, ffmpeg_exe, pick_file, split_scenes, split_sentences  # noqa: E402
 
@@ -48,6 +49,15 @@ class Units(unittest.TestCase):
         self.assertEqual(pick_file([(540, 960, "s"), (720, 1280, "m")], 1080, 1920)[2], "m")
 
 
+    def test_humanizer_rules(self):
+        self.assertTrue(any("штамп" in i for i in robotic("In today’s fast-paced world, we delve into safes.", "en")))
+        self.assertTrue(any("однакової" in i for i in robotic("One two three four. " * 8, "en")))
+        self.assertTrue(any("розмітка" in i for i in robotic("**Hook** go.", "en")))
+        self.assertEqual(robotic("The clerk lied. The safe behind him was open the whole time, and nobody checked.", "en"), [])
+        self.assertEqual(numbers("In 1876, 57,000 tons and 2.5 m"), {"1876", "57000", "2.5"})
+        self.assertFalse(numbers("57 000 тонн") - numbers("57,000 tons"))
+
+
 class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -56,7 +66,7 @@ class EndToEnd(unittest.TestCase):
         fakes.make_mlx(cls.tmp / "lib")
         fake = fakes.serve(str(cls.tmp / "web"), ffmpeg_exe())
         env = {**os.environ, "HOME": str(cls.tmp), "PYTHONPATH": f"{cls.tmp / 'lib'}:{ROOT}", "FAKE_STATE": str(cls.tmp / "state"),
-               "FOTOSTUDIO_API_ROOT": fake + "/v1beta", "FOTOSTUDIO_PEXELS_ROOT": fake, "FOTOSTUDIO_PIXABAY_ROOT": fake,
+               "FOTOSTUDIO_API_ROOT": fake + "/v1beta", "FOTOSTUDIO_PEXELS_ROOT": fake, "FOTOSTUDIO_PIXABAY_ROOT": fake, "FOTOSTUDIO_COMMONS_ROOT": fake,
                "FOTOSTUDIO_NO_WINDOW": "1", "FOTOSTUDIO_PORT": "8765", "FOTOSTUDIO_VIDEO": str(cls.tmp / "video")}
         for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
             env.pop(k, None)
@@ -98,15 +108,21 @@ class EndToEnd(unittest.TestCase):
         self.call("/api/settings", {"api_key": "G", "pexels_key": "PX", "pixabay_key": "PB"})
         self.call("/api/settings", {"api_key": "G2"})
         self.assertTrue(self.call("/api/video/info")["has_pexels"], "ключі не стирають один одного")
+        self.call("/api/video/script", {"topic": "Northfield", "lang": "en", "format": "story", "seconds": 60})
+        s = self.wait()["result"]
+        self.assertEqual(s["script"], "In today's world, safes matter. The raid was in 1876. Nobody tried the door.")
+        self.assertEqual((len(s["sources"]), len(s["titles"]), len(s["style_left"]), len(s["checks"])), (1, 3, 1, 1))
+        self.assertEqual(self.call("/api/video/script")["script"]["script"], s["script"])
         music = self.call("/api/video/upload?name=m.mp3", (self.tmp / "web/m.mp3").read_bytes())["file"]
         pid = self.call("/api/video/create", {"text": TEXT, "lang": "en", "voice": "preset:Ryan", "music": music,
-                                              "image_model": "gemini-3.1-flash-image"})["id"]
+                                              "image_model": "gemini-3.1-flash-image", "title": "Bluff", "sources": s["sources"]})["id"]
         job = self.wait()
         self.assertTrue(any("пробую ще раз" in l for l in job["log"]), "невдалу озвучку переозвучено")
         p = self.call(f"/api/video/project?id={pid}")
         self.assertEqual(" ".join(s["text"] for s in p["scenes"]), TEXT)
         self.assertEqual(p["scenes"][1]["media"]["type"], "image")
         self.assertEqual(p["scenes"][0]["media"]["type"], "video")
+        self.assertEqual((p["title"], p["scenes"][2]["media"]["id"]), ("Bluff", "commons-2"), "лише вільна ліцензія")
         clips = [s["media"]["id"] for s in p["scenes"] if s["media"]["type"] == "video"]
         self.assertEqual(len(clips), len(set(clips)), "кліпи не повторюються")
         d = self.tmp / "video/projects" / pid
@@ -115,7 +131,9 @@ class EndToEnd(unittest.TestCase):
         h, m, s = re.search(r"Duration: (\d+):(\d+):([\d.]+)", info).groups()
         self.assertAlmostEqual(int(m) * 60 + float(s), p["duration"], delta=.1)
         self.assertIn("Northfield,", (d / "subtitles.srt").read_text())
-        self.assertIn("Ann", (d / "credits.txt").read_text())
+        credits = (d / "credits.txt").read_text()
+        for part in ("Ann", "Jet Lowe (Public domain)", "https://occ.gov/x"):
+            self.assertIn(part, credits)
         status, part = self.call(f"/api/video/file?id={pid}&name=video.mp4", headers={"Range": "bytes=10-19"})
         self.assertEqual((status, len(part)), (206, 10))
         self.assertIn("error", self.call(f"/api/video/file?id={pid}&name=project.json"))
