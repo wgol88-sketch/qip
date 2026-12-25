@@ -23,6 +23,9 @@ VIDEO_DIR = Path(os.environ.get("FOTOSTUDIO_VIDEO", Path.home() / "Movies" / "Vi
 PEXELS = os.environ.get("FOTOSTUDIO_PEXELS_ROOT", "https://api.pexels.com")
 PIXABAY = os.environ.get("FOTOSTUDIO_PIXABAY_ROOT", "https://pixabay.com")
 COMMONS = os.environ.get("FOTOSTUDIO_COMMONS_ROOT", "https://commons.wikimedia.org")
+OPENVERSE = os.environ.get("FOTOSTUDIO_OPENVERSE_ROOT", "https://api.openverse.org")
+FREE_LICENSE = r"(?i)(public domain|pd\b|cc0|cc[ -]by[ -]\d)"
+MAX_CLIP_BYTES = 80 * 1024 * 1024   # більші файли з архіву не завантажуємо
 FPS = 30
 GAP = 0.18          # пауза між реченнями
 TAIL = 0.6          # запас у кінці
@@ -98,8 +101,36 @@ def split_scenes(sentence, most=13, least=4):
 # ---------- мережа ----------
 def http(url, headers=None, data=None, timeout=60):
     req = urllib.request.Request(url, data=data, headers={"User-Agent": "Mozilla/5.0 VideoStudio", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            wait = e.headers.get("Retry-After") or ""
+            wait = int(wait) if wait.isdigit() else 2 * (attempt + 1)
+            if e.code not in (429, 503) or attempt == 2 or wait > 10:
+                raise
+            time.sleep(wait)
+
+
+class Wikimedia:
+    """Темп запитів до Wikimedia: анонімній програмі дозволено близько 10 за хвилину, з контактом близько 200."""
+    contact, last, lock = "", 0.0, threading.Lock()
+
+    @classmethod
+    def agent(cls):
+        contact = re.sub(r"[^\x21-\x7e]", "", cls.contact)
+        return {"User-Agent": f"FotoStudio/1.0 ({contact or 'macOS desktop app'})"}
+
+    @classmethod
+    def api(cls, url):
+        with cls.lock:
+            pause = 0.4 if cls.contact or "127.0.0.1" in COMMONS else 6.5
+            time.sleep(max(0, cls.last + pause - time.time()))
+            try:
+                return http(url, cls.agent())
+            finally:
+                cls.last = time.time()
 
 
 def search_pexels(key, query, portrait):
@@ -145,25 +176,71 @@ def photos_pixabay(key, query, portrait):
             for v in json.loads(http(f"{PIXABAY}/api/?{q}")).get("hits", []) if v.get("largeImageURL")]
 
 
-def photos_commons(_key, query, _portrait):
-    """Архівні фото Wikimedia Commons: лише суспільне надбання, CC0 та CC BY."""
+def commons_files(query, filetype, prop, **params):
+    """Файли Wikimedia Commons з вільною ліцензією: суспільне надбання, CC0 та CC BY."""
     q = urllib.parse.urlencode({
-        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 12,
-        "gsrsearch": f"{query} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1280})
-    pages = (json.loads(http(f"{COMMONS}/w/api.php?{q}")).get("query") or {}).get("pages", {})
-    items = []
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 40,
+        "gsrsearch": f"{query} filetype:{filetype}", "prop": prop, **params})
+    for attempt in range(2):
+        data = json.loads(Wikimedia.api(f"{COMMONS}/w/api.php?{q}"))
+        if "error" not in data:
+            break
+    else:       # помилка приходить з кодом 200
+        raise VideoError(str(data["error"].get("info", "помилка пошуку"))[:150])
+    pages = (data.get("query") or {}).get("pages", {})
     for v in sorted(pages.values(), key=lambda v: v.get("index", 0)):
-        info = (v.get("imageinfo") or [{}])[0]
+        info = (v.get(prop) or [{}])[0]
         meta = {k: re.sub(r"<[^>]+>", "", str(x.get("value", ""))).strip() for k, x in (info.get("extmetadata") or {}).items()}
         lic = meta.get("LicenseShortName", "")
-        if not re.match(r"(?i)(public domain|pd\b|cc0|cc[ -]by[ -]\d)", lic) or info.get("mime") not in ("image/jpeg", "image/png"):
+        if re.match(FREE_LICENSE, lic):
+            yield v["pageid"], info, {"page": info.get("descriptionurl", ""), "source": "Wikimedia Commons",
+                                      "author": f"{meta.get('Artist', '')[:80] or 'автор невідомий'} ({lic})"}
+
+
+def photos_commons(_key, query, _portrait):
+    items = []
+    for pid, info, about in commons_files(query, "bitmap", "imageinfo", iiprop="url|size|mime|extmetadata", iiurlwidth=1280):
+        if info.get("mime") not in ("image/jpeg", "image/png") or not info.get("thumburl"):
             continue
-        if min(info.get("width", 0), info.get("height", 0)) < 500 or not info.get("thumburl"):
+        if min(info.get("width", 0), info.get("height", 0)) < 500:
             continue
-        items.append({"id": f"commons-{v['pageid']}", "photo": True, "duration": 0, "source": "Wikimedia Commons",
-                      "thumb": info["thumburl"].replace("/1280px-", "/330px-"), "files": [(info["width"], info["height"], info["thumburl"])],
-                      "page": info.get("descriptionurl", ""), "author": f"{meta.get('Artist', '')[:80] or 'автор невідомий'} ({lic})"})
+        items.append({"id": f"commons-{pid}", "photo": True, "duration": 0, "thumb": info["thumburl"].replace("/1280px-", "/330px-"),
+                      "files": [(info["width"], info["height"], info["thumburl"])], **about})
     return items
+
+
+def videos_commons(_key, query, _portrait):
+    items = []
+    for pid, info, about in commons_files(query, "video", "videoinfo", viprop="url|size|mime|extmetadata|derivatives", viurlwidth=500):
+        duration = float(info.get("duration") or 0)
+        files = [(int(f["width"]), int(f["height"]), f["src"]) for f in info.get("derivatives") or []
+                 if f.get("src") and f.get("width") and f.get("height") and str(f.get("type", "")).startswith("video/")
+                 and f.get("transcodekey") and int(f["height"]) <= 1080
+                 and float(f.get("bandwidth") or 0) * duration / 8 <= MAX_CLIP_BYTES]
+        if info.get("url") and info.get("width") and info.get("height") and 0 < info.get("size", 0) <= MAX_CLIP_BYTES:
+            files.append((info["width"], info["height"], info["url"]))
+        # короткі уривки корисні, довгі фільми й лекції ні
+        if not info.get("thumburl") or not 2 <= duration <= 300 or not files or max(min(f[:2]) for f in files) < 360:
+            continue
+        items.append({"id": f"commons-video-{pid}", "thumb": info["thumburl"], "duration": round(duration), "files": files,
+                      "start": round(min(5, duration * 0.1), 1) if duration > 20 else 0, **about})   # минаємо титри
+    return items
+
+
+def photos_openverse(_key, query, portrait):
+    """Openverse: вільні фото з Flickr, музеїв та архівів, без ключа."""
+    q = urllib.parse.urlencode({"q": query, "license": "cc0,pdm,by", "page_size": 20, "extension": "jpg,png"})
+    items = []
+    for v in json.loads(http(f"{OPENVERSE}/v1/images/?{q}")).get("results", []):
+        w, h = v.get("width") or 0, v.get("height") or 0
+        if v.get("mature") or not v.get("url") or min(w, h) < 500:
+            continue
+        lic = {"cc0": "CC0", "pdm": "Public domain"}.get(v.get("license"), f"CC BY {v.get('license_version') or ''}".strip())
+        items.append({"id": "openverse-" + re.sub(r"[^\w-]", "", str(v["id"])), "photo": True, "duration": 0, "source": "Openverse",
+                      "thumb": v.get("thumbnail") or v["url"], "files": [(w, h, v["url"])],
+                      "page": v.get("foreign_landing_url") or "", "author": f"{(v.get('creator') or 'автор невідомий')[:80]} ({lic})"})
+    # спершу фото, які краще лягають у кадр
+    return sorted(items, key=lambda i: (i["files"][0][1] > i["files"][0][0]) != portrait)
 
 
 def pick_file(files, w, h):
@@ -270,6 +347,7 @@ class VideoStudio:
         self.cancelled = threading.Event()
         self.proc = None
         self._text_model = None
+        self.paused = {}     # джерело -> до якого часу його не чіпати
 
     # --- файли проєктів
     def dir(self, pid):
@@ -328,6 +406,12 @@ class VideoStudio:
         return v
 
     # --- фонові завдання
+    def warn(self, text):
+        """Попередження без повторів."""
+        with self.lock:
+            if not any(line.endswith("⚠️ " + text) for line in self.job["log"]):
+                self.log("⚠️ " + text)
+
     def log(self, text):
         self.job["log"] = (self.job["log"] + [time.strftime("%H:%M:%S ") + text])[-200:]
 
@@ -527,36 +611,56 @@ Show what the sentence means in the context of the whole story. Avoid repeating 
         for i, s in enumerate(scenes):
             x = plan.get(i, {})
             s["kind"] = x.get("kind") if x.get("kind") in ("image", "photo", "archive") else "video"
-            s["queries"] = [str(q)[:80] for q in (x.get("queries") or []) if q][:3]
+            queries = x.get("queries") or []
+            queries = [queries] if isinstance(queries, str) else queries
             s["prompt"] = str(x.get("image_prompt") or s["text"])
+            s["queries"] = [str(q)[:80] for q in queries if q][:3] or [" ".join(re.findall(r"\w+", s["prompt"])[:4])]
 
     # --- пошук картинки для сцени
     def search(self, queries, aspect, kind="video"):
-        cfg, found, seen, errors = self.cfg(), [], set(), []
-        video = [("Pexels", search_pexels, cfg.get("pexels_key")), ("Pixabay", search_pixabay, cfg.get("pixabay_key"))]
-        photo = [("Pexels", photos_pexels, cfg.get("pexels_key")), ("Pixabay", photos_pixabay, cfg.get("pixabay_key"))]
-        commons = [("Wikimedia", photos_commons, "-")]
-        providers = [p for p in {"video": video + photo, "photo": photo + video, "archive": commons + photo + video}.get(
-            kind, video + photo + commons) if p[2]]
-        each = 6 if len(providers) == 1 else 4 if kind != "any" else 3
-        for q in queries:
+        cfg, found, seen = self.cfg(), [], set()
+        pexels, pixabay = cfg.get("pexels_key"), cfg.get("pixabay_key")
+        Wikimedia.contact = cfg.get("contact") or ""
+        video = [("Pexels", search_pexels, pexels), ("Pixabay", search_pixabay, pixabay)]
+        photo = [("Pexels", photos_pexels, pexels), ("Pixabay", photos_pixabay, pixabay)]
+        film = [("Wikimedia", videos_commons, "-")]           # ці три працюють без ключа
+        archive = [("Wikimedia", photos_commons, "-")]
+        openverse = [("Openverse", photos_openverse, "-")]
+        providers = [p for p in {"video": video + photo + film + openverse + archive,
+                                 "photo": photo + openverse + archive + video + film,
+                                 "archive": archive + film + openverse + photo + video}.get(
+            kind, video + photo + film + openverse + archive) if p[2]]
+        # коротші запити, якщо точні нічого не дали
+        shorter = [" ".join(q.split()[-2:]) for q in queries if len(q.split()) > 2]
+        for n, q in enumerate(dict.fromkeys(queries + shorter)):
+            if n >= len(queries) and found:
+                break
             for name, fn, key in providers:
+                if len(found) >= 12 or self.cancelled.is_set():
+                    break
+                if self.paused.get(name, 0) > time.time():
+                    continue
                 try:
                     items = fn(key, q, aspect == "9:16")
                 except urllib.error.HTTPError as e:
-                    errors.append(f"{name}: " + ("перевірте ключ" if e.code in (400, 401, 403) else f"помилка {e.code}"))
+                    if e.code == 429:
+                        wait = e.headers.get("Retry-After") or ""
+                        self.paused[name] = time.time() + max(60, min(86400, int(wait) if wait.isdigit() else 0))
+                        self.warn(f"{name}: ліміт запитів вичерпано, поки що пропускаю це джерело")
+                    elif e.code in (400, 401, 403) and key != "-":
+                        self.warn(f"{name}: перевірте ключ (помилка {e.code})")
+                    else:
+                        self.warn(f"{name}: помилка {e.code}")
                     continue
                 except Exception as e:
-                    errors.append(str(e))
+                    self.warn(f"{name}: немає відповіді ({getattr(e, 'reason', None) or e})")
                     continue
-                for it in items[:each]:
+                for it in items[:6]:
                     if it["id"] not in seen:
                         seen.add(it["id"])
                         found.append(it)
             if len(found) >= 12:
                 break
-        for e in sorted(set(errors)):
-            self.log("⚠️ " + e)
         return found[:16]
 
     def rank(self, scene, context, items):
@@ -571,7 +675,8 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
 
         def thumb(it):
             try:
-                return http(it["thumb"], timeout=20) if it.get("thumb") else None
+                agent = Wikimedia.agent() if it["source"].startswith("Wikimedia") else {}
+                return http(it["thumb"], agent, timeout=20) if it.get("thumb") else None
             except Exception:
                 return None
         with ThreadPoolExecutor(4) as pool:
@@ -588,15 +693,26 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
             if 0 <= n < len(shown):
                 shown[n]["score"] = max(0, min(10, float(x.get("score", 0))))
 
-    def find(self, p, s):
-        s["options"] = self.search(s["queries"], p["aspect"], s["kind"]) if s["queries"] else []
+    def find(self, p, s, kind=None):
+        s["options"] = self.search(s["queries"], p["aspect"], kind or s["kind"])
         if s["options"]:
             try:
                 self.rank(s, p["text"], s["options"])
             except Exception as e:
-                self.log(f"⚠️ Не вдалося оцінити кліпи: {e}")
+                self.warn(f"Не вдалося оцінити кліпи: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
             # за рівної відповідності рухоме відео краще за фото, крім сцен, де потрібне саме фото
             s["options"].sort(key=lambda o: -o.get("score", 0) - (0.9 if s["kind"] == "video" and not o.get("photo") else 0))
+
+    def use_first(self, p, s, items, used):
+        """Бере перший кадр, який справді завантажився."""
+        for o in items[:4]:
+            try:
+                self.use_clip(p, s, o)
+                used.add(o["id"])
+                return True
+            except Exception as e:
+                self.log(f"⚠️ {o['source']}: файл не завантажився ({str(e)[:120]}).")
+        return False
 
     def make_image(self, p, s):
         style = p["style"] or "cinematic, realistic, natural light"
@@ -609,59 +725,68 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
     def use_clip(self, p, s, item):
         w, h = SIZES[p["aspect"]]
         photo = bool(item.get("photo"))
-        name = item["id"] + (".jpg" if photo else ".mp4")
+        url = item["files"][0][2] if photo else pick_file(item["files"], w, h)[2]
+        name = item["id"] + (".jpg" if photo else ".webm" if urllib.parse.urlparse(url).path.lower().endswith(".webm") else ".mp4")
         path = self.dir(p["id"]) / name
         if not path.exists():
             tmp = path.with_suffix(".part")
-            tmp.write_bytes(http(item["files"][0][2] if photo else pick_file(item["files"], w, h)[2], timeout=180))
+            agent = Wikimedia.agent() if item["source"].startswith("Wikimedia") else {}
+            tmp.write_bytes(http(url, agent, timeout=180))
+            try:
+                if photo:        # замість фото сайт може віддати сторінку з помилкою
+                    from PIL import Image
+                    with Image.open(tmp) as img:
+                        img.verify()
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise VideoError("це не зображення")
+            if urllib.parse.urlparse(url).path.lower().endswith((".ogv", ".ogg")):     # вікно macOS не програє Theora
+                new = path.with_suffix(".new.mp4")
+                try:
+                    ffmpeg("-i", tmp, "-t", 60, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", 18, "-pix_fmt", "yuv420p",
+                           "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", new)
+                    new.replace(tmp)
+                finally:
+                    new.unlink(missing_ok=True)
             tmp.replace(path)
         s["media"] = {"type": "image" if photo else "video", "file": name, "id": item["id"], "source": item["source"], "author": item["author"],
-                      "page": item["page"], "score": item.get("score")}
+                      "page": item["page"], "score": item.get("score"), "start": item.get("start", 0)}
 
     def visuals(self, p):
         scenes, n = p["scenes"], 0
         cfg = self.cfg()
-        stock = cfg.get("pexels_key") or cfg.get("pixabay_key")
-        todo = [s for s in scenes if s["kind"] == "archive" or (stock and s["kind"] != "image")]
+        if not (cfg.get("pexels_key") or cfg.get("pixabay_key")):
+            self.warn("Немає ключа Pixabay: шукаю лише у вільних архівах Wikimedia та Openverse. З ключем відео буде більше.")
+        todo = [s for s in scenes if s["kind"] != "image"]
         if todo:
             with ThreadPoolExecutor(3) as pool:
                 for _ in pool.map(lambda s: self.find(p, s), todo):
                     n += 1
                     self.stage("Шукаю відео та фото", n, len(todo))
-        if not stock:
-            self.log("Немає ключа Pexels чи Pixabay: буде лише архів Wikimedia та картинки.")
         used, images = set(), []
         for i, s in enumerate(scenes):
             self.stage("Завантажую відео та фото", i, len(scenes))
             fresh = [o for o in s.get("options", []) if o["id"] not in used]
             rated = any("score" in o for o in fresh)
-            best = next((o for o in fresh if not rated or o.get("score", 0) >= MIN_SCORE), None)
-            if best:
-                try:
-                    self.use_clip(p, s, best)
-                    used.add(best["id"])
-                    continue
-                except Exception as e:
-                    self.log(f"⚠️ Сцена {i + 1}: кліп не завантажився ({e}).")
-            images.append((i, s, fresh))
+            good = [o for o in fresh if not rated or o.get("score", 0) >= MIN_SCORE]
+            if not self.use_first(p, s, good, used):
+                images.append((i, s))
         self.save(p)
-        for k, (i, s, fresh) in enumerate(images):
+        for k, (i, s) in enumerate(images):
             self.stage("Малюю картинки", k, len(images))
             try:
                 self.make_image(p, s)
             except Exception as e:
-                self.log(f"⚠️ Сцена {i + 1}: картинка не вийшла. {str(e).splitlines()[0]}")
-                options = [o for o in fresh if o["id"] not in used] or (self.search(s["queries"], p["aspect"], "any") if s["queries"] else [])
-                options = [o for o in options if o["id"] not in used] or options
-                if options:
-                    s.setdefault("options", options)
-                    try:
-                        self.use_clip(p, s, options[0])
-                        used.add(options[0]["id"])
-                        self.log(f"Сцена {i + 1}: узяв найближчий стоковий кліп, перевірте його.")
-                    except Exception as e2:
-                        self.log(f"⚠️ Сцена {i + 1}: {e2}")
+                self.warn(f"Картинка не вийшла: {str(e).splitlines()[0]}")
+                if not s.get("options"):
+                    self.find(p, s, "any")
+                options = [o for o in s["options"] if o["id"] not in used] or s["options"]
+                if self.use_first(p, s, options, used):
+                    self.log(f"⚠️ Сцена {i + 1}: узяв найближчий стоковий кадр, перевірте його.")
+                else:
+                    self.log(f"⚠️ Сцена {i + 1}: нічого не знайдено, у відео буде темне тло. Замініть її вручну.")
             self.save(p)
+        p["warnings"] = [line[9:] for line in self.job["log"] if "⚠️" in line]
 
     # --- озвучка і таймінг
     def narrate(self, p):
@@ -699,7 +824,7 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
         if not m:
             ffmpeg("-f", "lavfi", "-i", f"color=0x141821:s={w}x{h}:r={FPS}", *enc, out)
         elif m["type"] == "video":
-            ffmpeg("-stream_loop", -1, "-i", d / m["file"], "-vf",
+            ffmpeg("-stream_loop", -1, *(["-ss", m["start"]] if m.get("start") else []), "-i", d / m["file"], "-vf",
                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={FPS},setsar=1", *enc, out)
         else:
             z = f"1+0.10*on/{frames}" if i % 2 == 0 else f"1.10-0.10*on/{frames}"
@@ -861,7 +986,8 @@ Return a JSON array: [{{"n": number, "score": 0-10}}] for every frame."""}], []
                 self.stage("Шукаю відео")
                 found = self.search([q], p["aspect"], "any")
                 if not found:
-                    raise VideoError("Нічого не знайдено. Спробуйте простіші слова англійською.")
+                    problems = [line.split("⚠️ ")[1] for line in self.job["log"] if "⚠️ " in line]
+                    raise VideoError("Нічого не знайдено. " + ("; ".join(problems) or "Спробуйте простіші слова англійською."))
                 s["options"] = found
             elif action == "image":
                 s["prompt"] = (body.get("prompt") or "").strip() or s["prompt"]

@@ -244,7 +244,8 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_config()
             return self._json({"voices": studio.voices(), "langs": {k: v[0] for k, v in LANGS.items()},
                                "formats": {k: v[0] for k, v in FORMATS.items()}, "aspects": list(SIZES), "models": MODELS, "has_key": bool(api_key()),
-                               "has_pexels": bool(cfg.get("pexels_key")), "has_pixabay": bool(cfg.get("pixabay_key"))})
+                               "has_pexels": bool(cfg.get("pexels_key")), "has_pixabay": bool(cfg.get("pixabay_key")),
+                               "contact": cfg.get("contact", "")})
         if path == "/api/video/status":
             return self._json(studio.job)
         if path == "/api/video/script":
@@ -340,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._video_post(path, body)
             if path == "/api/settings":
                 cfg = load_config()
-                for k in ("api_key", "pexels_key", "pixabay_key"):
+                for k in ("api_key", "pexels_key", "pixabay_key", "contact"):
                     if k in body:
                         cfg[k] = (body[k] or "").strip()
                 save_config(cfg)

@@ -66,7 +66,7 @@ class EndToEnd(unittest.TestCase):
         fakes.make_mlx(cls.tmp / "lib")
         fake = fakes.serve(str(cls.tmp / "web"), ffmpeg_exe())
         env = {**os.environ, "HOME": str(cls.tmp), "PYTHONPATH": f"{cls.tmp / 'lib'}:{ROOT}", "FAKE_STATE": str(cls.tmp / "state"),
-               "FOTOSTUDIO_API_ROOT": fake + "/v1beta", "FOTOSTUDIO_PEXELS_ROOT": fake, "FOTOSTUDIO_PIXABAY_ROOT": fake, "FOTOSTUDIO_COMMONS_ROOT": fake,
+               "FOTOSTUDIO_API_ROOT": fake + "/v1beta", "FOTOSTUDIO_PEXELS_ROOT": fake, "FOTOSTUDIO_PIXABAY_ROOT": fake, "FOTOSTUDIO_COMMONS_ROOT": fake, "FOTOSTUDIO_OPENVERSE_ROOT": fake,
                "FOTOSTUDIO_NO_WINDOW": "1", "FOTOSTUDIO_PORT": "8765", "FOTOSTUDIO_VIDEO": str(cls.tmp / "video")}
         for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
             env.pop(k, None)
@@ -102,6 +102,28 @@ class EndToEnd(unittest.TestCase):
                 return j
             time.sleep(.2)
         self.fail("завдання зависло")
+
+    def test_without_stock_keys(self):
+        """Без ключів і без квоти на картинки кожна сцена все одно отримує кадр."""
+        self.call("/api/settings", {"api_key": "G", "pexels_key": "", "pixabay_key": ""})
+        fakes.Fake.no_images = True
+        try:
+            pid = self.call("/api/video/create", {"text": TEXT, "lang": "en", "voice": "preset:Ryan"})["id"]
+            self.wait()
+        finally:
+            fakes.Fake.no_images = False
+        p = self.call(f"/api/video/project?id={pid}")
+        self.assertTrue(p["video"])
+        media = [s.get("media") for s in p["scenes"]]
+        self.assertTrue(all(media), media)
+        self.assertEqual((media[0]["type"], media[0]["source"]), ("video", "Wikimedia Commons"))
+        self.assertFalse(any("bad" in m["id"] for m in media), "зіпсований файл пропущено")
+        self.assertTrue(any("Pixabay" in w for w in p["warnings"]))
+        self.call("/api/video/scene", {"id": pid, "scene": 0, "action": "search", "query": "bank"})
+        self.wait()
+        sources = {o["source"] for o in self.call(f"/api/video/project?id={pid}")["scenes"][0]["options"]}
+        self.assertEqual(sources, {"Wikimedia Commons", "Openverse"})
+        self.call("/api/settings", {"api_key": ""})
 
     def test_whole_flow(self):
         self.assertIn("Gemini", self.call("/api/video/create", {"text": TEXT})["error"])
@@ -139,7 +161,7 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("error", self.call(f"/api/video/file?id={pid}&name=project.json"))
         self.assertIn("error", self.call("/api/video/project?id=../../x"))
 
-        clip = p["scenes"][0]["options"][-1]["id"]
+        clip = [o["id"] for o in p["scenes"][0]["options"] if "bad" not in o["id"]][-1]
         self.call("/api/video/scene", {"id": pid, "scene": 0, "action": "clip", "clip": clip})
         self.wait()
         self.call("/api/video/scene", {"id": pid, "scene": 2, "action": "image", "prompt": "a vault"})

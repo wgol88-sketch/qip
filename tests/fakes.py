@@ -53,6 +53,8 @@ class Fake(BaseHTTPRequestHandler):
     root = None
     calls = []
 
+    no_images = False
+
     def log_message(self, *a):
         pass
 
@@ -83,6 +85,17 @@ class Fake(BaseHTTPRequestHandler):
                                           "src": {"medium": self.base() + "/t.jpg", "large2x": self.base() + "/w.jpg"}}]})
         if self.path.startswith("/api/?"):
             return self.send({"hits": []})
+        if self.path.startswith("/v1/images/"):
+            return self.send({"results": [
+                {"id": f"bad-{n}", "url": self.base() + "/v.mp4", "thumbnail": self.base() + "/t.jpg", "width": 1500, "height": 1000, "license": "by", "license_version": "2.0"},
+                {"id": f"ok-{n}", "url": self.base() + "/w.jpg", "thumbnail": self.base() + "/t.jpg", "width": 1500, "height": 1000,
+                 "license": "cc0", "creator": "Ola", "foreign_landing_url": "https://openverse/x"}]})
+        if self.path.startswith("/w/api.php") and "videoinfo" in self.path:
+            film = lambda i, lic, sec: {"pageid": i, "index": i, "videoinfo": [{"width": 480, "height": 480, "size": 1000, "duration": sec, "mime": "video/webm",
+                "url": self.base() + "/f.webm", "thumburl": self.base() + "/t.jpg", "descriptionurl": "https://commons/f", "derivatives": [],
+                "extmetadata": {"LicenseShortName": {"value": lic}, "Artist": {"value": "NASA"}}}]}
+            i = 1000 + n * 10
+            return self.send({"query": {"pages": {"1": film(i, "CC BY-SA 4.0", 9), "2": film(i + 1, "Public domain", 25), "3": film(i + 2, "CC0", 4000)}}})
         if self.path.startswith("/w/api.php"):
             page = lambda i, lic: {"pageid": i, "index": i, "imageinfo": [{"width": 1500, "height": 1000, "mime": "image/jpeg",
                                    "thumburl": self.base() + "/w.jpg", "descriptionurl": "https://commons/x",
@@ -100,6 +113,8 @@ class Fake(BaseHTTPRequestHandler):
         text = parts[0]["text"]
         Fake.calls.append(self.path)
         if "flash-image" in self.path:
+            if Fake.no_images:
+                return self.send({"candidates": []})
             raw = base64.b64encode((Path(self.root) / "i.jpg").read_bytes()).decode()
             return self.send({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": raw}}]}}]})
         assert "gemini-9.5-flash:" in self.path, self.path
@@ -135,6 +150,7 @@ def serve(root, ffmpeg):
     run("-f", "lavfi", "-i", "mandelbrot=s=768x1344", "-frames:v", "1", f"{root}/i.jpg")
     run("-f", "lavfi", "-i", "mandelbrot=s=1500x1000", "-frames:v", "1", f"{root}/w.jpg")
     run("-f", "lavfi", "-i", "testsrc=s=160x284", "-frames:v", "1", f"{root}/t.jpg")
+    run("-f", "lavfi", "-i", "testsrc2=s=480x480:r=25:d=25", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", f"{root}/f.webm")
     run("-f", "lavfi", "-i", "sine=220:d=3", f"{root}/m.mp3")
     s = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=s.serve_forever, daemon=True).start()

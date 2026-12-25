@@ -103,8 +103,11 @@
   <h2>Ключі</h2>
   <div class="hint">Зберігаються лише на цьому Mac. Порожнє поле не змінює збережений ключ.</div>
   <div><label class="t" for="kG">Gemini <span id="sG"></span> · <a href="https://aistudio.google.com/apikey" target="_blank">отримати</a></label><input type="password" id="kG"></div>
-  <div><label class="t" for="kP">Pexels <span id="sP"></span> · <a href="https://www.pexels.com/api/" target="_blank">отримати безкоштовно</a></label><input type="password" id="kP"></div>
-  <div><label class="t" for="kX">Pixabay <span id="sX"></span> · <a href="https://pixabay.com/api/docs/" target="_blank">отримати безкоштовно</a></label><input type="password" id="kX"></div>
+  <div><label class="t" for="kX">Pixabay <span id="sX"></span> · <a href="https://pixabay.com/api/docs/" target="_blank">отримати безкоштовно</a></label><input type="password" id="kX">
+    <div class="hint">Радимо додати: дає найбільше відео. Увійдіть на Pixabay, і ключ з'явиться на тій сторінці біля слова key. Без нього пошук іде у вільних архівах Wikimedia та Openverse.</div></div>
+  <div><label class="t" for="kP">Pexels, якщо ключ уже є <span id="sP"></span></label><input type="password" id="kP"><div class="hint">Нові ключі Pexels тимчасово не видає.</div></div>
+  <div><label class="t" for="kC">Контакт для Wikimedia (необов'язково)</label><input type="text" id="kC" placeholder="пошта або адреса сайту">
+    <div class="hint">Передається лише Wikimedia разом із запитами. З контактом архів дозволяє значно більше запитів, тому пошук швидший.</div></div>
   <div class="row"><button class="btn" id="saveKeys">Зберегти</button><button class="ghost" data-close>Закрити</button></div>
 </div></div>
 
@@ -158,6 +161,7 @@ async function loadInfo(select) {
   options($("imodel"), info.models.map(m => [m.id, m.name]));
   fillVoices(select);
   for (const [s, k] of [["sG","has_key"],["sP","has_pexels"],["sX","has_pixabay"]]) $(s).textContent = info[k] ? "✓ збережено" : "";
+  $("kC").value = info.contact;
 }
 function fillVoices(select) {
   const uk = $("lang").value === "uk";
@@ -185,6 +189,7 @@ function render() {
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
   $("view").innerHTML = `<div class="result">${p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : ""}
     <div class="side"><h2>${esc(p.title)}</h2>${p.duration ? `<span class="hint">${Math.round(p.duration)} с · ${p.scenes.length} сцен</span>` : ""}
+    ${p.warnings?.length ? `<details><summary>Попередження: ${p.warnings.length}</summary><div class="hint">${p.warnings.map(esc).join("<br>")}</div></details>` : ""}
     ${dirty ? '<span class="hint">Сцени змінено. Зберіть відео ще раз.</span>' : ""}
     <button class="btn" id="build">${ready ? (p.video ? "Зібрати ще раз" : "Зібрати відео") : "Продовжити створення"}</button>
     <button class="ghost" id="reuse">Змінити текст</button>
@@ -280,6 +285,7 @@ document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.close
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".modal").forEach(m => m.classList.remove("on")); });
 $("saveKeys").onclick = async () => {
   const b = {}; for (const [i, k] of [["kG","api_key"],["kP","pexels_key"],["kX","pixabay_key"]]) if ($(i).value.trim()) b[k] = $(i).value.trim();
+  b.contact = $("kC").value.trim();
   await fetch("/api/settings", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b) });
   for (const i of ["kG","kP","kX"]) $(i).value = ""; await loadInfo(); $("mKeys").classList.remove("on");
 };
