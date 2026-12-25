@@ -251,7 +251,7 @@ async function poll() {
   if (polling) return; polling = true; let last = "";
   while (true) {
     let j; try { j = await api("status"); } catch { await new Promise(r => setTimeout(r, 1500)); continue; }
-    const count = j.total ? ` ${/^(Рендерю|Монтую|Шукаю фото)/.test(j.stage) ? Math.round(j.done / j.total * 100) + "%" : Math.min(j.done + 1, j.total) + "/" + j.total}` : "", text = j.stage + count;
+    const count = j.total ? ` ${/^(Рендерю|Монтую)/.test(j.stage) ? Math.round(j.done / j.total * 100) + "%" : Math.min(j.done + 1, j.total) + "/" + j.total}` : "", text = j.stage + count;
     $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; $("stage").textContent = j.running ? text : "Не вдалося завершити"; $("jobErr").textContent = j.error;
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = j.running ? text + "…" : j.error;

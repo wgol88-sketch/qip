@@ -24,8 +24,9 @@ class MediaError(Exception):
     pass
 
 
-def http(url, headers=None, timeout=60, stopped=lambda: False):
-    """Один запит за раз до кожного сайту. На «забагато запитів» чекає й повторює."""
+def http(url, headers=None, timeout=60, stopped=lambda: False, patience=90):
+    """Один запит за раз до кожного сайту. На «забагато запитів» чекає й повторює, разом не довше за patience секунд."""
+    end = time.time() + patience
     host = urllib.parse.urlsplit(url).netloc
     with _guard:
         lock = _locks.setdefault(host, threading.Lock())
@@ -41,11 +42,11 @@ def http(url, headers=None, timeout=60, stopped=lambda: False):
                 raise
             after = e.headers.get("Retry-After", "")
             wait = int(after) if after.isdigit() else 4 * 2 ** attempt
-            if wait > 90:
+            if time.time() + wait > end:
                 raise
             _last[host] = time.time() + wait  # інші запити до цього сайту теж чекають
         except urllib.error.URLError:
-            if attempt >= 2:
+            if attempt >= 2 or time.time() + 2 > end:
                 raise
             wait = 2
         for _ in range(int(wait * 5)):
@@ -74,7 +75,7 @@ def wiki(url, get, stopped, tries=5):
 
 
 INFO = {False: dict(prop="imageinfo", iiurlwidth=1920, iiprop="url|size|mime|extmetadata"), True: dict(prop="videoinfo", viurlwidth=500, viprop="url|size|mime|extmetadata|derivatives")}
-_busy, _memo = [0], {}
+_busy, _memo, _rest = [0], {}, {}
 
 
 def busy():
@@ -89,12 +90,12 @@ def commons(query, video, get, stopped=lambda: False, log=lambda t: None, sa=Fal
             kind = "video" if video else "bitmap"
             q = _q(action="query", format="json", generator="search", gsrnamespace=6, gsrlimit=15, gsrsearch=f"{query} filetype:{kind}",
                    **INFO[video])
-            return _files(wiki(f"{COMMONS}/w/api.php?{q}", get, stopped, 2).get("query") or {}, video, sa)
+            return _files(wiki(f"{COMMONS}/w/api.php?{q}", get, stopped, 1).get("query") or {}, video, sa)
         except RuntimeError as e:
             if "busy" not in str(e):
                 raise
-            _busy[0] = time.time() + 300
-            log("Пошук Wikimedia перевантажений, беру фото з її категорій.")
+            quiet, _busy[0] = busy(), time.time() + 300
+            quiet or log("Пошук Wikimedia перевантажений, беру фото з її категорій.")
     return categories(query, video, get, stopped, sa)
 
 
@@ -117,7 +118,7 @@ def categories(query, video, get, stopped, sa=False):
             match = lambda t: sum(w.rstrip("s") in t.lower() for w in low)
             top = max(match(t) for t in names)
             for name in sorted(names, key=lambda t: (-match(t), len(t)))[:3]:
-                if found and match(name) < top:  # «Otto Hahn (ship)» краща за «Otto Hahn (painter)»
+                if match(name) < top:  # «Otto Hahn (ship)» краща за «Otto Hahn (painter)»
                     break
                 pages = ask(generator="categorymembers", gcmtype="file", gcmlimit=40, gcmtitle="Category:" + name, **INFO[video])
                 found += _files(pages, video, sa)
@@ -222,7 +223,7 @@ def pick_file(files, w, h):
 
 def search(queries, video, keys, log, stopped, portrait=False, most=8, used=()):
     """Кандидати з усіх джерел упереміш, без повторів."""
-    get = lambda url, headers=None: http(url, headers, 40, stopped)
+    get = lambda url, headers=None: http(url, headers, 15, stopped, 8)
     sources = [(commons, None), (archive, None)] + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
     found, seen, answered = [], set(used), 0
     for q in queries:
@@ -231,14 +232,20 @@ def search(queries, video, keys, log, stopped, portrait=False, most=8, used=()):
                 break
             lists = []
             for fn, key in sources:
+                if _rest.get(fn.__name__, 0) > time.time():  # гальмує: поки обходимося без нього
+                    continue
                 try:
                     lists.append(fn(q, kind, get, **({"key": key, "portrait": portrait} if key else {"stopped": stopped, "log": log, "sa": bool(keys.get("by_sa"))})))
                     answered += bool(lists[-1]) or fn is not archive
                 except MediaError:
                     raise
                 except Exception as e:
-                    code = getattr(e, "code", None)
-                    log(f"⚠️ {fn.__name__.title()}: " + ("перевірте ключ" if code in (400, 401, 403) and key else "забагато запитів, пропускаю" if code == 429 else str(e)[:120]))
+                    code, name = getattr(e, "code", None), {"commons": "Wikimedia", "archive": "Internet Archive"}.get(fn.__name__, fn.__name__.title())
+                    if code in (400, 401, 403) and key:
+                        log(f"⚠️ {name}: перевірте ключ")
+                        continue
+                    quiet, _rest[fn.__name__] = _rest.get(fn.__name__, 0) > time.time(), time.time() + 180
+                    quiet or log(f"⚠️ {name} не встигає відповідати ({code or str(e)[:80] or type(e).__name__}). Пропускаю на 3 хвилини, шукаю в інших джерелах.")
             for items in lists:  # використані не займають місця в черзі
                 items[:] = [x for x in items if x["id"] not in seen]
             for row in range(6):

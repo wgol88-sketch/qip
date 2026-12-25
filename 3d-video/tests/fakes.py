@@ -71,7 +71,7 @@ if text.startswith("Plan a"):
     out = {"titles": ["Doc", "B", "C"], "plot": "Сюжет", "description": "Desc", "chapters": [{"title": f"Part {i + 1}", "covers": "x", "hook": "y"} for i in range(n)], "mechanism": 1}
 elif text.startswith("Documentary topic"):
     print(SEEN); out = {"facts": ["DOC fact 5000 (Navy)"], "sources": [{"title": "Navy", "url": "https://navy.mil/x"}, {"title": "No", "url": "https://no.example/"}]}
-    if count("chapter-research") == 2 and os.path.exists(os.environ["FAKE_STATE"] + ".limit"):
+    if count("chapter-research") >= 2 and os.path.exists(os.environ["FAKE_STATE"] + ".limit"):
         print(json.dumps({"type": "result", "is_error": True, "result": "You have hit your session limit"})); sys.exit(1)
 elif "\nWrite chapter " in text:
     i = int(re.search(r"\nWrite chapter (\d+)", text).group(1)); count("chapter")

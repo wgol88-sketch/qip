@@ -370,14 +370,22 @@ class DocMixin:
         for at in range(0, total, ROWS):
             batch = todo[at:at + ROWS]
             self.stage("Шукаю фото й відео", at, total)
+            t = time.time()
             self.find(p, batch, brain, spare)
+            self.log(f"Кадри {at + 1}–{at + len(batch)} з {total}: знайдено {sum(bool(p['shots'][k].get('media')) and not p['shots'][k].get('weak') for k in batch)}, {time.time() - t:.0f} с.")
             self.save(p)
         left = [k for k in todo if "media" not in p["shots"][k]]
-        if left:  # один раз пропонуємо зачекати, далі ставимо найближчі фото
+        if len(left) > max(5, total * .3) and not p.get("waited"):  # один раз пропонуємо зачекати
             p["waited"] = True
             self.save(p)
-            raise media.MediaError(f"Знайдено фото для {total - len(left)} кадрів із {total}. Пошук Wikimedia перевантажений. Зачекайте або додайте ключ Pexels у «Стоки», потім натисніть «Продовжити»: "
+            raise media.MediaError(f"Знайдено фото для {total - len(left)} кадрів із {total}. Пошук Wikimedia перевантажений. Зачекайте або додайте ключ Pixabay у «Стоки», потім натисніть «Продовжити»: "
                                    "решту кадрів програма дошукає, а чого не знайде, заповнить найближчими фото.")
+        if left:
+            p["waited"] = True
+            for at in range(0, len(left), ROWS):
+                self.stage("Дошукую решту фото", at, len(left))
+                self.find(p, left[at:at + ROWS], brain, spare)
+                self.save(p)
         weak = sum(1 for s in p["shots"] if s.get("weak"))
         if weak:
             self.log(f"⚠️ Точного фото не знайшлося для кадрів: {weak}. Вони позначені, замініть їх вручну.")
@@ -390,7 +398,7 @@ class DocMixin:
         for turn in range(2):
             with ThreadPoolExecutor(4) as pool:
                 got = list(pool.map(lambda k: media.search(queries[k], p["shots"][k].get("video"), keys, self.log, self.cancelled.is_set, portrait, COLS, used), look))
-            self.stage(self.job["stage"], self.job["done"], self.job["total"])
+            self.stage("Claude обирає фото й відео", self.job["done"], self.job["total"])
             for k, items in zip(look, got):
                 p["shots"][k]["options"] = (items + p["shots"][k].get("options", []))[:COLS * 2]
             rows = {r["row"]: r for r in self.look_at(p, dict(zip(look, got)), brain)}
@@ -401,6 +409,7 @@ class DocMixin:
                 for it in fits:
                     if self.take(p, s, it, r["x"] if it is fits[0] else .5, r["y"] if it is fits[0] else .45):
                         used.add(it["id"])
+                        self.stage("Завантажую фото й відео", self.job["done"] + 1, self.job["total"])
                         spare.setdefault(s["ch"], []).extend(x for x in fits if x is not it)
                         break
                 else:
@@ -432,17 +441,19 @@ class DocMixin:
 
         def thumb(it):
             try:
-                return ImageOps.contain(Image.open(io.BytesIO(media.http(it["thumb"], timeout=25, stopped=self.cancelled.is_set))).convert("RGB"), (w - 6, h - 6))
+                return ImageOps.contain(Image.open(io.BytesIO(media.http(it["thumb"], timeout=10, stopped=self.cancelled.is_set, patience=6))).convert("RGB"), (w - 6, h - 6))
             except Exception:
                 return None
         sheet = Image.new("RGB", (w * COLS, (h + top) * len(found)), "#202020")
         draw = ImageDraw.Draw(sheet)
         rows = []
+        with ThreadPoolExecutor(12) as pool:
+            flat = list(pool.map(thumb, [it for items in found.values() for it in items]))
+        got = {k: [flat.pop(0) for _ in items] for k, items in found.items()}
         for r, (k, items) in enumerate(found.items()):
             y = r * (h + top)
             draw.rectangle((0, y, w * COLS, y + top), fill="white")
-            with ThreadPoolExecutor(4) as pool:
-                thumbs = list(pool.map(thumb, items))
+            thumbs = got[k]
             for i, t in enumerate(thumbs):
                 draw.text((i * w + 6, y + 6), f"ROW {k}   No {i}{'' if items[i]['photo'] else '  (video)'}", fill="black")
                 if t:
@@ -469,7 +480,7 @@ class DocMixin:
                     from studio import ffmpeg
                     ffmpeg("-ss", it["start"], "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp)
                 else:
-                    tmp.write_bytes(media.http(url, timeout=180, stopped=self.cancelled.is_set))
+                    tmp.write_bytes(media.http(url, timeout=60, stopped=self.cancelled.is_set, patience=40))
                 length = self.prepare(tmp, f)
             else:
                 length = it.get("duration", 0)

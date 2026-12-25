@@ -256,6 +256,7 @@ class Kit(unittest.TestCase):
         finally:
             media.http, media.PAUSE = old
             media._busy[0] = 0
+            media._rest.clear()
 
     def test_german_sentences(self):
         from studio import split_sentences
@@ -289,6 +290,28 @@ class Kit(unittest.TestCase):
             self.assertTrue(all(sum(s["length"] for s in shots[a:b + 1]) <= 60 for a, b in cuts))
             self.assertTrue(len(cuts) == 1 or min(sum(s["length"] for s in shots[a:b + 1]) for a, b in cuts) > 8, cuts)
 
+    def test_slow_source(self):
+        """Одне джерело, що гальмує, не зупиняє пошук: його пропускаємо, решта працює."""
+        import media
+        asked, logs = [], []
+
+        def http(url, *a):
+            asked.append(url)
+            if "wikimedia" in url:
+                raise urllib.error.HTTPError(url, 429, "slow", {}, None)
+            if "archive.org" in url:
+                return b'{"response": {"docs": []}}'
+            return json.dumps({"hits": [{"id": len(asked), "webformatURL": "t", "largeImageURL": "u", "videos": {"m": {"url": "u", "width": 9, "height": 9, "thumbnail": "t"}}}]}).encode()
+        old, media.http = media.http, http
+        try:
+            for _ in range(3):
+                self.assertTrue(media.search(["sea"], False, {"pixabay_key": "x"}, logs.append, lambda: False))
+            self.assertEqual((sum("wikimedia" in u for u in asked), len(logs)), (1, 1))
+        finally:
+            media.http = old
+            media._rest.clear()
+            media._memo.clear()
+
     def test_categories(self):
         """Пошук перевантажений: фото беруться з категорії судна, а не вченого; CC BY-SA лише з дозволу."""
         import media
@@ -313,10 +336,11 @@ class Kit(unittest.TestCase):
             find = lambda keys: [x["name"] for x in media.search(["Otto Hahn nuclear ship"], False, keys, lambda t: None, lambda: False)]
             self.assertEqual(find({}), ["At sea"])
             self.assertEqual(sorted(find({"by_sa": "1"})), ["At sea", "Bow"])
-            self.assertEqual(sum("generator=search" in u for u in asked), 2, "перевантажений пошук більше не чіпаємо")
+            self.assertEqual(sum("generator=search" in u for u in asked), 1, "перевантажений пошук більше не чіпаємо")
         finally:
             media.http, media.PAUSE = old
             media._busy[0] = 0
+            media._rest.clear()
             media._memo.clear()
 
     def test_pick_runs(self):
