@@ -421,17 +421,20 @@ class DocMixin:
         inside = self.inserted(p)
 
         def go():
+            old = {}
             for k, s in enumerate(p["shots"]):
                 if k in inside or s.get("own") or not s.get("media") and "media" not in s:
                     continue
                 now = s.pop("media") or {}
+                old[k] = now.get("id")
                 for x in ("weak", "picks", "moving"):
                     s.pop(x, None)
                 s["was"] = next((o for o in s.get("options", []) if o["id"] == now.get("id")), None)
             p["dirty"] = True
             self.save(p)
             self.pictures(p)
-            self.log("Готово. Перегляньте кадри й натисніть «Зібрати відео».")
+            changed = sum((p["shots"][k].get("media") or {}).get("id") != i for k, i in old.items())
+            self.log(f"Готово: змінено кадрів {changed} з {len(old)}, решту Claude залишив. Перегляньте їх і натисніть «Зібрати відео».")
         self.start(p["id"], go)
 
     def pictures(self, p):
@@ -663,6 +666,8 @@ class DocMixin:
         for f in segs.iterdir():
             if f.is_file() and f.name not in outs:
                 f.unlink()
+        new = sum(not (segs / o).exists() for o in outs)
+        self.log(f"Змінених кадрів для монтажу: {new} з {len(outs)}.")
         fresh = [j for j in jobs if j.get("inserted") and not (segs / j["out"]).exists()]
         for j in fresh:
             frames, _ = self.frames(self.load(j["inserted"]))

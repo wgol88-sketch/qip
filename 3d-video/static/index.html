@@ -60,6 +60,7 @@
   .wish { display:flex; flex-direction:column; gap:8px; width:100%; max-width:420px; } .result .side { flex:1; }
   .big img { max-width:100%; max-height:86vh; border-radius:10px; }
   @media (max-width:1150px) { .result { flex-direction:column; } .result video { max-width:100%; } }
+.old{flex:1;border:1px solid #2a2c31;border-radius:14px;padding:18px}.old summary{margin-top:8px;color:#8f9299;cursor:pointer}.result .old video{width:100%;max-width:100%;margin-top:10px}
 .listen{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #2a2c31}.listen>div{flex:1;min-width:0}.listen .hint{display:block}.listen .play{width:44px;flex:none}.listen.on b{color:#ff9f43}#lList{max-height:52vh;overflow:auto}
 </style>
 </head>
@@ -211,8 +212,10 @@ function renderDoc() {
     : !s.media ? `<div class="pic wait">${p.ready ? "без фото" : "фото ще шукається"}</div>` : s.media.photo ? `<img class="pic" src="${media("media/" + s.media.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + s.media.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`;
   const names = { place:"місце", stat:"число", timeline:"шкала", chips:"плашки", compare:"порівняння", list:"список", quote:"цитата" }, threes = p.shots.filter((s, i) => s.insert && s.insert !== p.shots[i - 1]?.insert), three = threes[0], scene = $("wScene")?.value;
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
-  $("view").innerHTML = `<div class="result">${p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : ""}
+  const player = p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : "", when = p.built ? new Date(p.built * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
+  $("view").innerHTML = `<div class="result">${p.video && p.dirty ? `<div class="old"><b>Кадри змінено, нове відео ще не зібрано</b><details><summary>Попередня версія від ${when}</summary>${player}</details></div>` : player}
     <div class="side"><h2>${esc(p.title)}</h2>${p.duration ? `<span class="hint">${dur(p.duration)} · кадрів: ${p.shots.length}</span>` : ""}
+    ${p.video && !p.dirty ? `<span class="hint">Зібрано: ${when}</span>` : ""}
     ${p.dirty ? '<span class="hint">Кадри змінено. Зберіть відео ще раз: переробляться лише вони.</span>' : ""}
     ${polling ? "" : !p.video || p.dirty ? `<button class="btn" id="resume">${p.ready ? "Зібрати відео" : "Продовжити створення"}</button>` : ""}
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}

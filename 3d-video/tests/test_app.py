@@ -212,9 +212,18 @@ class Documentary(App):
         ids = [x["media"]["id"] for x in p["shots"] if x["media"]]
         self.assertTrue(all(ids.count(p["shots"][i]["media"]["id"]) == 1 for i in changed), "нові відео не повторюються")
         self.assertIn(before[changed[0]]["media"]["id"], [o["id"] for o in p["shots"][changed[0]]["options"]], "фото можна повернути")
+        middle = p["shots"][changed[0]]["start"] + .8
+        frame = lambda: subprocess.run([ffmpeg_exe(), "-v", "error", "-ss", str(middle), "-i", str(d / "video.mp4"), "-frames:v", "1", "-vf", "scale=32:18", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+        was, built = frame(), p["built"]
         self.call("/api/resume", {"id": pid})
-        self.assertEqual(self.wait()["error"], "")
-        self.assertFalse(self.call("/api/project?id=" + pid)["dirty"])
+        j = self.wait()
+        self.assertEqual(j["error"], "")
+        self.assertTrue(any("Змінених кадрів для монтажу: " in x and "монтажу: 0" not in x for x in j["log"]), j["log"])
+        now = frame()
+        self.assertGreater(sum(abs(a - b) for a, b in zip(was, now)) / len(was), 5, "у зібраному відео справді новий кадр")
+        p = self.call("/api/project?id=" + pid)
+        self.assertFalse(p["dirty"])
+        self.assertGreater(p["built"], built)
         # повторний підбір за текстом: обране вручну лишається, решта має фото
         before = self.call("/api/project?id=" + pid)["shots"]
         own = [i for i, x in enumerate(json.loads((d / "project.json").read_text())["shots"]) if x.get("own")]
