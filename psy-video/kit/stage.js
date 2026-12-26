@@ -71,7 +71,7 @@ window.boot = async (sceneUrl, tl) => {
     const b = bounds(view.on?.length ? view.on : Object.keys(parts)), c = b.getCenter(new T.Vector3()), dir = new T.Vector3(...(view.dir || [.6, .35, 1])).normalize(), fov = view.fov || 32;
     if (view.shift) c.add(new T.Vector3(...view.shift));
     const right = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), dir); if (right.lengthSq() < 1e-5) right.set(1, 0, 0); right.normalize(); const up = new T.Vector3().crossVectors(dir, right);
-    const tv = Math.tan(fov * Math.PI / 360) * (tall ? .66 : view.words ? .7 : .84), th = Math.tan(fov * Math.PI / 360) * W / H * .92, k = cl(view.fill || .75, .15, 3); let d = .3;
+    const tv = Math.tan(fov * Math.PI / 360) * (tall ? .7 : view.words ? .76 : .92), th = Math.tan(fov * Math.PI / 360) * W / H * .92, k = cl(view.fill || .75, .15, 3); let d = .3;
     for (let i = 0; i < 8; i++) { const q = new T.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c); d = Math.max(d, q.dot(dir) * Math.min(1, k) + Math.max(Math.abs(q.dot(right)) / th, Math.abs(q.dot(up)) / tv) / k); }
     return { c, dir, d, fov, R: b.getSize(new T.Vector3()).length() / 2 };
   };
