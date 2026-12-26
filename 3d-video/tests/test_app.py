@@ -332,6 +332,32 @@ class Documentary(App):
         self.assertEqual(self.wait()["error"], "")
         clip = d / "media" / self.call("/api/project?id=" + pid)["shots"][k]["media"]["file"]
         self.assertAlmostEqual(float(self.probe(clip, "format=duration")[0]), 12, delta=.5)
+        # чат: названі кадри міняються, інші ні; написане під час роботи не губиться; «поверни» повертає
+        before = self.call("/api/project?id=" + pid)["shots"]
+        free = [i for i, x in enumerate(before) if x["media"] and not x["insert"]]
+        three = next(i for i, x in enumerate(before) if x["insert"])
+        a, b = free[0], free[1]
+        mine = {i for i, x in enumerate(json.loads((d / "project.json").read_text())["shots"]) if x.get("own")}
+        self.assertTrue(self.call("/api/chat", {"id": pid, "text": f"{a + 1} {three + 1} 999 better"})["started"])
+        self.assertFalse(self.call("/api/chat", {"id": pid, "text": f"{b + 1} video"})["started"])
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p, chat = self.call("/api/project?id=" + pid), self.call("/api/chat?id=" + pid)["messages"]
+        diff = [i for i, x in enumerate(p["shots"]) if x["media"] != before[i]["media"]]
+        self.assertEqual((diff, p["dirty"]), ([a, b], True), chat)
+        self.assertFalse(p["shots"][b]["media"]["photo"])
+        self.assertFalse([m for m in chat if m.get("state") == "wait"])
+        self.assertIn(f"Змінено кадри: {a + 1}", chat[-2]["text"] + chat[-1]["text"])
+        self.call("/api/chat", {"id": pid, "text": f"back {a + 1} {b + 1}"})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertEqual([x["media"] for x in self.call("/api/project?id=" + pid)["shots"]], [x["media"] for x in before])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/chat", {"id": "none", "text": "1"})
+        f = d / "project.json"
+        saved = json.loads(f.read_text())
+        for i in {a, b} - mine:  # далі перевіряються недоторкані кадри
+            saved["shots"][i].pop("own", None)
+        f.write_text(json.dumps(saved))
         # «Більше відео»: перше фото Claude лишив, решту замінено, озвучку не чіпаємо
         before = self.call("/api/project?id=" + pid)["shots"]
         photos = [i for i, x in enumerate(before) if x["media"] and x["media"]["photo"]]
@@ -435,12 +461,23 @@ class ManyScenes(App):
         """«Переважно відео»: частина фото замінюється ще до монтажу."""
         text = "# Part 1\nDOC part 1 opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."
         pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "Doc", "lang": "en", "voice": "cast:en:host", "speed": 1.1, "visuals": "mostly", "aspect": "16:9"})["id"]
+        # чат приймає побажання ще до пошуку й посеред монтажу, відео збирається вже з ними
+        self.assertFalse(self.call("/api/chat", {"id": pid, "text": "1 better"})["started"])
+        end = time.time() + 90
+        while not (job := self.call("/api/status"))["stage"].startswith("Монтую") and job["running"] and time.time() < end:
+            time.sleep(.05)
+        self.call("/api/chat", {"id": pid, "text": "2 video"})
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
         p = self.call("/api/project?id=" + pid)
         self.assertTrue(p["video"] and not p["dirty"])
         self.assertTrue(any("Відео замість фото" in x for x in j["log"]), j["log"])
         self.assertGreater(sum(not x["media"]["photo"] for x in p["shots"]), len(p["shots"]) / 2)
+        chat = self.call("/api/chat?id=" + pid)["messages"]
+        self.assertFalse([m for m in chat if m.get("state") == "wait"], chat)
+        self.assertIn("Врахую під час пошуку, кадри: 1.", chat[1]["text"], chat)
+        self.assertIn("Змінено кадри: 2.", chat[3]["text"], chat)
+        self.assertEqual(sum("Змінених кадрів для монтажу" in x for x in j["log"]), 2, j["log"])
 
 
 class Kit(unittest.TestCase):

@@ -68,6 +68,10 @@
 .moods{display:flex;flex-wrap:wrap;gap:8px}.moods .on{border-color:#ff9f43;color:#ff9f43}#yList{max-height:42vh;overflow:auto;display:grid;gap:2px}#yList h3{margin:12px 0 2px;font-size:14px}.listen p{margin:0;font-size:14px;line-height:1.45}
 .old{flex:1;border:1px solid #2a2c31;border-radius:14px;padding:18px}.old summary{margin-top:8px;color:#8f9299;cursor:pointer}.result .old video{width:100%;max-width:100%;margin-top:10px}
 .listen{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #2a2c31}.listen>div{flex:1;min-width:0}.listen .hint{display:block}.listen .play{width:44px;flex:none}.listen.on b{color:#ff9f43}#lList{max-height:52vh;overflow:auto}
+.scene{position:relative}.num{position:absolute;top:8px;left:8px;z-index:1;background:rgba(10,11,14,.8);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:7px;padding:3px 8px;font:600 13px/1.3 inherit;font-family:inherit;font-variant-numeric:tabular-nums;cursor:pointer}.num:hover{border-color:var(--accent);color:var(--accent)}
+#chat{position:fixed;right:18px;bottom:18px;width:340px;height:min(560px,calc(100vh - 36px));z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;gap:10px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.5)}#chat[hidden],#openChat[hidden]{display:none}#openChat{position:fixed;right:18px;bottom:18px;z-index:5}
+#cList{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px}.say{padding:8px 11px;border-radius:11px;background:#22242a;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92%;align-self:flex-start}.say.me{background:#3a2a17;align-self:flex-end}.say .hint{display:block;margin-top:3px}
+@media (min-width:1300px){body.chatting main{padding-right:384px}}
 </style>
 </head>
 <body>
@@ -183,6 +187,15 @@
   <div class="row"><button class="btn" id="saveKeys">Зберегти</button><button class="ghost" data-close>Закрити</button></div>
 </div></div>
 
+<button class="btn" id="openChat" hidden>Чат про кадри</button>
+<section id="chat" hidden aria-label="Чат про кадри">
+  <div class="head"><h2>Чат про кадри</h2><button class="ghost" id="cHide">Згорнути</button></div>
+  <div id="cList" aria-live="polite"></div>
+  <textarea id="cText" rows="3" aria-label="Повідомлення" placeholder="Кадри 3, 11, 66: заміни на свіжіші фото"></textarea>
+  <div class="head"><span class="hint">Натисніть номер на кадрі, щоб додати його сюди.</span><button class="btn" id="cSend">Надіслати</button></div>
+  <div class="err" id="cMsg"></div>
+</section>
+
 <div class="modal" id="mShot"><div class="box" style="width:760px">
   <h2 id="shTitle"></h2><div id="shText"></div><div class="hint" id="shSource"></div>
   <div class="opts" id="shOpts"></div>
@@ -291,7 +304,7 @@ function renderDoc() {
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
   const player = p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : "", when = p.built ? new Date(p.built * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
   $("view").innerHTML = `<div class="result">${p.video && p.dirty ? `<div class="old"><b>Кадри змінено, нове відео ще не зібрано</b><details><summary>Попередня версія від ${when}</summary>${player}</details></div>` : player}
-    <div class="side"><div class="head"><h2>${esc(p.title)}</h2><button class="ghost" data-shut aria-label="Закрити це відео">✕ Закрити</button></div>${p.duration ? `<span class="hint">${dur(p.duration)} · кадрів: ${p.shots.length}</span>` : ""}
+    <div class="side"><div class="head"><h2>${esc(p.title)}</h2><button class="ghost" data-shut aria-label="Закрити це відео">✕ Закрити</button></div>${p.duration ? `<span class="hint">${dur(p.duration)} · кадрів: ${p.shots.length}</span>` : ""}${p.video && !p.dirty ? '<button class="ghost" id="nowShot" data-num="1">На екрані кадр 1</button>' : ""}
     ${p.video && !p.dirty ? `<span class="hint">Зібрано: ${when}</span>` : ""}
     ${p.dirty ? '<span class="hint">Кадри змінено. Зберіть відео ще раз: переробляться лише вони.</span>' : ""}
     ${polling ? "" : !p.video || p.dirty ? `<button class="btn" id="resume">${p.ready ? "Зібрати відео" : "Продовжити створення"}</button>` : ""}
@@ -300,7 +313,7 @@ function renderDoc() {
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${youtube(p)}
     ${p.chapters.map((c, n) => { const list = p.shots.map((s, i) => [s, i]).filter(([s]) => s.ch === n); return `${c.title ? `<h3 class="chap">${c.start != null ? `<span>${clock(c.start)}</span>` : ""}${esc(c.title)}</h3>` : '<div style="height:14px"></div>'}
-      <div class="scenes">${list.map(([s, i]) => `<div class="scene ${s.weak ? "weak" : ""}">${pic(s)}<div class="b"><p>${esc(s.text)}</p><span class="hint">${clock(s.start)}${s.insert ? ' · <span class="tag">3D</span>' : ""}${s.graphic ? " · " + names[s.graphic] : ""}${s.weak ? " · <b>перевірте фото</b>" : ""}</span>
+      <div class="scenes">${list.map(([s, i]) => `<div class="scene ${s.weak ? "weak" : ""}"><button class="num" data-num="${i + 1}" title="Додати кадр ${i + 1} в чат">${i + 1}</button>${pic(s)}<div class="b"><p>${esc(s.text)}</p><span class="hint">${clock(s.start)}${s.insert ? ' · <span class="tag">3D</span>' : ""}${s.graphic ? " · " + names[s.graphic] : ""}${s.weak ? " · <b>перевірте фото</b>" : ""}</span>
       ${s.insert || !("media" in s) || !s.media && !s.options.length && !p.ready ? "" : `<button class="ghost" data-shot="${i}">Замінити</button>`}</div></div>`).join("")}</div>`; }).join("")}`;
   bindYoutube(p);
   if ($("wScene") && threes.some(s => s.insert === scene)) $("wScene").value = scene;
@@ -312,7 +325,31 @@ function renderDoc() {
   if ($("moreVideo")) $("moreVideo").onclick = async () => { if (await ready()) run(() => api("more-video", { id:p.id })); };
   document.querySelectorAll("[data-shot]").forEach(b => b.onclick = () => showShot(+b.dataset.shot, true));
   if ($("mShot").classList.contains("on") && p.shots[shotAt]) showShot(shotAt);
+  document.querySelectorAll("[data-num]").forEach(b => b.onclick = () => addNumber(b.dataset.num));
+  const film = document.querySelector(".result video"), at = $("nowShot");
+  if (film && at) film.ontimeupdate = () => { const n = p.shots.filter(s => s.start <= film.currentTime + .02).length || 1; if (at.dataset.num != n) { at.dataset.num = n; at.textContent = `На екрані кадр ${n}`; } };
 }
+// --- чат про кадри: живе поза #view, тому перемальовування не стирає недописаного
+let chatFor = null, chatLog = [], chatOn = localStorage.getItem("chat") !== "off";
+const chatWaits = () => chatLog.some(m => m.state === "wait");
+function placeChat() {
+  const on = project?.mode === "doc" && !!document.querySelector(".result"); $("chat").hidden = !on || !chatOn; $("openChat").hidden = !on || chatOn; document.body.classList.toggle("chatting", on && chatOn);
+  if (on && chatFor !== project.id) { chatFor = project.id; chatLog = []; $("cText").value = ""; $("cMsg").textContent = ""; drawChat(); loadChat(); }
+}
+function drawChat() {
+  const list = $("cList"), html = chatLog.map(m => `<div class="say ${m.who === "me" ? "me" : ""}">${esc(m.text)}${m.state === "wait" ? `<span class="hint">${polling ? "Прийнято. Візьмуся після поточного кроку." : "Чекає. Натисніть «Продовжити створення» або надішліть ще раз."}</span>` : ""}</div>`).join("") || '<p class="hint">Напишіть, що не так, навіть поки програма ще шукає кадри. Наприклад: «3, 11 і 66 не подобаються, знайди свіжіші», «у 20–25 хочу відео», «поверни 11 як було».</p>';
+  if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; list.scrollTop = list.scrollHeight; }
+}
+async function loadChat() { const id = chatFor; if (!id) return; try { const r = await api("chat?id=" + id); if (id === chatFor) { chatLog = r.messages; drawChat(); } } catch {} }
+function addNumber(n) {
+  chatOn = true; localStorage.setItem("chat", "on"); placeChat(); const t = $("cText"), m = t.value.match(/^Кадри? ([\d, ]+): ?$/), all = m ? [...new Set([...m[1].split(/, ?/), n])] : [n];
+  t.value = !t.value.trim() || m ? `Кадр${all.length > 1 ? "и" : ""} ${all.join(", ")}: ` : `${t.value.trimEnd()} ${n}`; t.focus();
+}
+async function sendChat(text) { const id = chatFor, r = await api("chat", { id, text }); if (id === chatFor) { chatLog = r.messages; drawChat(); } if (r.started) poll(); }
+$("cSend").onclick = async () => { const text = $("cText").value.trim(); if (!text || !await ready()) return; $("cSend").disabled = true; $("cMsg").textContent = ""; try { await sendChat(text); $("cText").value = ""; } catch (e) { $("cMsg").textContent = e.message; } $("cSend").disabled = false; };
+$("cText").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("cSend").click(); } };
+$("cHide").onclick = $("openChat").onclick = () => { chatOn = !chatOn; localStorage.setItem("chat", chatOn ? "on" : "off"); placeChat(); if (chatOn) $("cText").focus(); };
+new MutationObserver(placeChat).observe($("view"), { childList:true });
 function showShot(i, fresh) {
   shotAt = i; const s = project.shots[i]; $("shTitle").textContent = `Кадр ${i + 1}`; $("shText").textContent = s.text; $("shSource").textContent = s.media ? `Зараз: ${s.media.source}${s.media.author ? ", " + s.media.author : ""}` : "Зараз без фото";
   if (fresh) { $("shQ").value = s.query || ""; $("shV").checked = !!s.media && !s.media.photo; $("shF").value = ""; $("shMsg").textContent = ""; }
@@ -354,6 +391,7 @@ async function poll() {
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = $("yMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mTry").classList.contains("on")) lockTry(j.running);
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
+    if (chatWaits()) await loadChat();
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
     document.querySelectorAll("#mVoice button:not([data-close]), #nWrite, #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
     document.querySelectorAll("#ytMake, #ytOwn, .covers button, .covers input, .covers select").forEach(b => b.disabled = j.running);
@@ -361,6 +399,7 @@ async function poll() {
       polling = false; const f = after; after = null;
       if (j.project && closed !== j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();
       if (!j.error && f) f(j.result);
+      await loadChat(); drawChat(); if (!j.error && chatWaits()) try { await sendChat(""); } catch {}  // написали в останню мить
       return;
     }
     await new Promise(r => setTimeout(r, 700));

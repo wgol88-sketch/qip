@@ -247,6 +247,7 @@ class DocMixin:
             if p.get("style") == "cutaway" and "hero" not in p:
                 self.build_hero(p)
         for n, q in enumerate(p["inserts"]):
+            self.heed(p)
             if q["state"] == "todo":
                 self.prefix = f"3D-сцена {n + 1} з {len(p['inserts'])}. " if len(p["inserts"]) > 1 else ""
                 try:
@@ -258,7 +259,11 @@ class DocMixin:
             self.swap(p)
             p["mostly"] = False
             self.save(p)
-        return self.montage(p)
+        self.heed(p)
+        result = self.montage(p)
+        while self.heed(p) and p["dirty"]:  # просили змінити, поки йшов монтаж: перероблюються лише ці кадри
+            result = self.montage(p)
+        return result
 
     # --- голос за розділами
     def narrate_doc(self, p):
@@ -486,8 +491,12 @@ class DocMixin:
                 parts.append([k])
         done = 0
         for part in parts:
+            self.heed(p)
+            part = [k for k in part if "picks" not in p["shots"][k]]  # решту змінив чат
+            if not part:
+                continue
             self.stage("Claude звіряє фото з текстом", done, len(left))
-            out = {x["shot"]: x for x in brain.match(p["title"], p["chapters"][p["shots"][part[0]]["ch"]]["title"], [(k, p["shots"][k]["text"], p["shots"][k].get("show", "")) for k in part], names, p.get("footage", False))}
+            out = {x["shot"]: x for x in brain.match(p["title"], p["chapters"][p["shots"][part[0]]["ch"]]["title"], [(k, p["shots"][k]["text"], p["shots"][k].get("show", "")) for k in part], names, p.get("footage", False), p.get("rule", ""))}
             for k in part:
                 s, x = p["shots"][k], out.get(k)
                 s["picks"] = [items[n]["id"] for n in x["picks"] if 0 <= n < len(items)][:4] if x else []
@@ -533,7 +542,10 @@ class DocMixin:
             self.match(p, todo, library, brain)
         spare = {}
         for at in range(0, total, ROWS):
-            batch = todo[at:at + ROWS]
+            self.heed(p)
+            batch = [k for k in todo[at:at + ROWS] if "media" not in p["shots"][k]]
+            if not batch:
+                continue
             self.stage("Шукаю фото й відео", at, total)
             t = time.time()
             self.find(p, batch, brain, spare, library)
@@ -558,7 +570,7 @@ class DocMixin:
     def find(self, p, batch, brain, spare, library=None):
         """Два кола пошуку; Claude дивиться на кандидатів і лишає тільки доречні."""
         keys, portrait = self.keys(), p["aspect"] == "9:16"
-        used = {s["media"]["id"] for s in p["shots"] if s.get("media")}
+        used = self.refused(p) | {s["media"]["id"] for s in p["shots"] if s.get("media")}
         look, queries = list(batch), {k: p["shots"][k].get("queries", []) for k in batch}
         def first(k):
             s = p["shots"][k]
@@ -640,7 +652,7 @@ class DocMixin:
         f = self.dir(p["id"]) / "choose.jpg"
         sheet.save(f, quality=80)
         try:
-            out = brain.choose(p["title"], rows, f, loose)
+            out = brain.choose(p["title"], rows, f, loose, p.get("rule", ""))
             blank = sum(t is None for ts in got.values() for t in ts)
             if blank > len(rows):
                 self.log(f"⚠️ Не завантажилося мініатюр: {blank}.")
@@ -811,8 +823,9 @@ class DocMixin:
         todo = [k for k in photos if str(k) in p["moving"]]  # після зупинки продовжуємо з того самого місця
         library = self.library(p, brain)
         for at in range(0, len(todo), ROWS):
+            self.heed(p)
             self.stage("Шукаю відео замість фото", at, len(todo))
-            batch, used = todo[at:at + ROWS], {s["media"]["id"] for s in shots if s.get("media")}
+            batch, used = [k for k in todo[at:at + ROWS] if not shots[k].get("own")], self.refused(p) | {s["media"]["id"] for s in shots if s.get("media")}
             want = {k: p["moving"][str(k)] for k in batch}
             with ThreadPoolExecutor(4) as pool:
                 got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True, library, self.offered), batch)))

@@ -112,6 +112,12 @@ elif "The narration is cut into" in text:
     day = [I("Reveille", 6), I("Taps", 22)]
     gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
     out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3], "subject": "USS Ship", **({"map": {"photo": i % 2 == 0, "places": [{"name": "Kiel", "lat": 54.3, "lon": 10.1, "kind": "city"}, {"name": "X", "lat": 999, "lon": 0, "kind": "city"}], "route": []}} if "antique sea chart" in text else {})} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
+elif text.startswith("Picture desk"):
+    k = count("desk"); wish = text.split("The author writes now:\n")[1].split("\n\n")[0]
+    import time; k == 1 and time.sleep(2)
+    nums = [int(x) for x in re.findall(r"\d+", wish)]
+    if nums: assert all(re.search(rf"^No {n} \[", text, re.M) for n in nums if n < 900), wish
+    out = {"reply": "Відповідь " + wish[:20], "rule": "only modern" if "modern" in wish else "", "shots": [{"shot": n, "action": "back" if "back" in wish else "replace", "show": "harbor view", "kind": "video" if "video" in wish else "any", "queries": ["fresh harbor", "sea"]} for n in nums]}
 elif "Library of" in text and "Planned picture" in text:
     count("match")
     rows = [int(x) for x in re.findall(r"^(\d+): \"", text, re.M)]

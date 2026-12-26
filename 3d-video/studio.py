@@ -14,6 +14,7 @@ from pathlib import Path
 from brain import MODELS, Brain, BrainError
 from style import join_abbr
 from docstudio import DocMixin
+from chat import ChatMixin
 from news import NewsMixin
 from publish import PublishMixin
 from sound import write_bed
@@ -116,7 +117,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
