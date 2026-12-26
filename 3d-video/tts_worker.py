@@ -5,8 +5,11 @@
 Окремий процес звільняє пам'ять Mac, щойно озвучка готова.
 """
 import difflib
+import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import wave
@@ -162,14 +165,21 @@ def louder(audio):
     return audio * (0.85 / peak) if peak else audio
 
 
-def faster(path, speed, ffmpeg):
-    """Змінює швидкість без зміни висоти голосу."""
+def shape(path, speed, pitch, ffmpeg):
+    """Змінює швидкість і висоту голосу незалежно одне від одного."""
+    if speed == 1 and pitch == 1:
+        return
     out = Path(path).with_suffix(".tempo.wav")
-    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(path), "-af", f"atempo={speed}", "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(out)], capture_output=True, text=True)
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(path), "-af", f"asetrate={round(RATE * pitch)},aresample={RATE},atempo={speed / pitch:.5f}", "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(out)],
+                       capture_output=True, text=True)
     if r.returncode:
-        raise RuntimeError("Не вдалося змінити швидкість: " + r.stderr[-200:])
+        raise RuntimeError("Не вдалося змінити звучання: " + r.stderr[-200:])
     out.replace(path)
-    return read_wav(path)[0]
+
+
+def take_key(text, voice, lang):
+    """Ім'я запису одного речення: той самий текст тим самим голосом записується один раз."""
+    return hashlib.sha1(json.dumps([text, lang] + [voice.get(k) or "" for k in ("kind", "speaker", "style", "ref_audio", "ref_text")], ensure_ascii=False).encode()).hexdigest()[:24]
 
 
 def say(text, voice, path):
@@ -187,30 +197,32 @@ def say(text, voice, path):
 def job_speak(job):
     out, voice = Path(job["out"]), job["voice"]
     lang, sentences = job["lang"], job["sentences"]
-    if voice["kind"] == "say":
-        make = lambda text, path: say(text, voice.get("speaker"), path)
-    elif job.get("engine") == "chatterbox":
-        multi = Chatterbox()
-        make = lambda text, path: multi.speak(text, lang, voice["ref_audio"], voice.get("ref_lang") == lang)
-    else:
-        qwen = Qwen(voice["kind"])
-        opts = ({"voice": voice["speaker"], "instruct": voice.get("style")} if voice["kind"] == "preset"
-                else {"ref_audio": voice["ref_audio"], "ref_text": voice["ref_text"]})
-        make = lambda text, path: qwen.speak(text, job["language"], **opts)
-    whisper = None
-    try:
-        whisper = Whisper()
-    except Exception as e:
-        emit("log", text=f"Whisper недоступний ({e}). Час слів буде приблизним.")
-    result = []
-    for i, text in enumerate(sentences):
-        emit("progress", done=i, total=len(sentences))
-        path, best = out / f"s{i:03}.wav", None
+    takes = Path(job["takes"])
+    takes.mkdir(parents=True, exist_ok=True)
+    make = whisper = None
+
+    def load():  # моделі потрібні, лише коли є що записувати
+        nonlocal make, whisper
+        if voice["kind"] == "say":
+            make = lambda text, path: say(text, voice.get("speaker"), path)
+        elif job.get("engine") == "chatterbox":
+            multi = Chatterbox()
+            make = lambda text, path: multi.speak(text, lang, voice["ref_audio"], voice.get("ref_lang") == lang)
+        else:
+            qwen = Qwen(voice["kind"])
+            opts = ({"voice": voice["speaker"], "instruct": voice.get("style")} if voice["kind"] == "preset"
+                    else {"ref_audio": voice["ref_audio"], "ref_text": voice["ref_text"]})
+            make = lambda text, path: qwen.speak(text, job["language"], **opts)
+        try:
+            whisper = Whisper()
+        except Exception as e:
+            emit("log", text=f"Whisper недоступний ({e}). Час слів буде приблизним.")
+
+    def record(i, text, take):
+        best, path = None, out / f"raw{i:03}.wav"
         for attempt in range(MAX_TRIES if whisper and voice["kind"] != "say" else 1):
             audio = make(text, path)
             write_wav(path, audio)
-            if job.get("speed", 1) != 1:  # до розмітки слів, щоб субтитри збігалися
-                audio = faster(path, job["speed"], job["ffmpeg"])
             duration = len(audio) / RATE
             words, score = align(text, whisper.words(path, lang) if whisper else [], duration)
             if best is None or score > best[0]:
@@ -219,11 +231,33 @@ def job_speak(job):
                 break
             emit("log", text=f"Речення {i + 1} «{text[:60]}»: голос збігся з текстом на {score:.0%}, пробую ще раз.")
         score, audio, words, duration = best
-        write_wav(path, audio)
+        path.unlink(missing_ok=True)
         if whisper and score < GOOD_MATCH:
             emit("log", text=f"⚠️ Речення {i + 1} «{text[:60]}»: прослухайте, голос може відрізнятися від тексту ({score:.0%}).")
-        result.append({"text": text, "file": path.name, "duration": round(duration, 3), "words": words,
-                       "score": round(score, 2) if whisper else None})
+        part = take.with_suffix(".part")
+        write_wav(part, audio)
+        part.replace(take)
+        take.with_suffix(".json").write_text(json.dumps({"words": words, "duration": duration, "score": round(score, 2) if whisper else None}, ensure_ascii=False), encoding="utf-8")
+
+    result = []
+    for i, text in enumerate(sentences):
+        emit("progress", done=i, total=len(sentences))
+        take, path = takes / (take_key(text, voice, lang) + ".wav"), out / f"s{i:03}.wav"
+        note = take.with_suffix(".json")
+        if job.get("fresh") or not (take.exists() and note.exists()):
+            if make is None:
+                load()
+            note.unlink(missing_ok=True)
+            record(i, text, take)
+        for f in (take, note):
+            os.utime(f)
+        info = json.loads(note.read_text(encoding="utf-8"))
+        shutil.copy(take, path)
+        shape(path, job.get("speed", 1), job.get("pitch", 1), job.get("ffmpeg"))
+        duration = len(read_wav(path)[0]) / RATE
+        k = duration / info["duration"] if info["duration"] else 1  # слова зсуваються разом зі швидкістю
+        result.append({"text": text, "file": path.name, "duration": round(duration, 3), "score": info["score"],
+                       "words": [{**w, "s": round(w["s"] * k, 3), "e": round(w["e"] * k, 3)} for w in info["words"]]})
     emit("result", sentences=result)
 
 

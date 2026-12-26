@@ -89,6 +89,40 @@ class Voices(App):
         self.assertEqual({v["kind"] for v in voices if "sv" in v["langs"]}, {"cast"})
         self.assertEqual(sum(v["kind"] == "cast" for v in voices if "de" in v["langs"]), 6)
 
+        # сценарій частинами: записане слухається з іншою швидкістю й тоном без нового запису, а потім іде у відео
+        body = {"text": "# One\nThe ship left the harbour at dawn. Nobody knew what was waiting outside.\n\n# Two\nThen the steel doors closed behind them.", "lang": "en", "voice": "preset:Ryan"}
+        ready = lambda **k: [x["ready"] for x in self.call("/api/parts", {**body, **k})["parts"]]
+        self.assertEqual(ready(), [False, False])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/parts/play", {**body, "part": 0})
+        self.call("/api/parts/record", {**body, "parts": [0]})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertEqual((ready(), ready(voice_style="Calm"), ready(voice="preset:Serena")), ([True, False], [False] * 2, [False] * 2))
+        count = lambda: (self.tmp / "state").read_text()
+        made, sizes = count(), []
+        for k in ({}, {"speed": 1.25}, {"pitch": .85}, {"speed": 9, "pitch": 9}):
+            name = self.call("/api/parts/play", {**body, **k, "part": 0})["name"]
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}/api/take.wav?name={name}") as f:
+                sizes.append(len(f.read()))
+        self.assertAlmostEqual(sizes[0] / sizes[1], 1.25, delta=.03)
+        self.assertAlmostEqual(sizes[0] / sizes[2], 1, delta=.03, msg="тон не змінює тривалості")
+        self.assertEqual(count(), made)
+        self.call("/api/parts/record", {**body, "parts": [0, 1]})
+        self.wait()
+        self.assertEqual((ready(), int(count()) - int(made)), ([True, True], 1), "записується лише нове речення")
+        made = count()
+        self.call("/api/create", {**body, "mode": "doc", "title": "S", "speed": 1.1, "visuals": "", "insert3d": ""})
+        for _ in range(100):
+            if any("shots" in json.loads(f.read_text()) for f in (self.tmp / "video" / "projects").glob("*/project.json")):
+                break
+            time.sleep(.2)
+        self.call("/api/stop", {})
+        self.wait()
+        self.assertEqual(count(), made, "відео бере вже записаний голос")
+        self.call("/api/parts/record", {**body, "parts": [1], "fresh": True})
+        self.wait()
+        self.assertEqual(int(count()) - int(made), 1)
+
         # швидкість: той самий текст звучить коротше, а слова лишаються в межах звуку
         made = []
         for speed in (1, 1.25):

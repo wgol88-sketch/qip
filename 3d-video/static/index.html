@@ -62,6 +62,7 @@
   @media (max-width:1150px) { .result { flex-direction:column; } .result video { max-width:100%; } }
 .head{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;width:100%}.head h2{margin:0}.head button{flex:none}input[type=range]{width:100%;accent-color:#ff9f43}
 .link{background:none;border:0;color:#ff9f43;font:inherit;font-size:13px;cursor:pointer;padding:0;text-decoration:underline}.ideas{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}.idea{background:#17181c;border:1px solid #2a2c31;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px}.idea h3{margin:0;font-size:16px}.idea ul{margin:0;padding-left:18px}.idea .btn{margin-top:auto}
+.moods{display:flex;flex-wrap:wrap;gap:8px}.moods .on{border-color:#ff9f43;color:#ff9f43}#yList{max-height:42vh;overflow:auto;display:grid;gap:2px}#yList h3{margin:12px 0 2px;font-size:14px}.listen p{margin:0;font-size:14px;line-height:1.45}
 .old{flex:1;border:1px solid #2a2c31;border-radius:14px;padding:18px}.old summary{margin-top:8px;color:#8f9299;cursor:pointer}.result .old video{width:100%;max-width:100%;margin-top:10px}
 .listen{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #2a2c31}.listen>div{flex:1;min-width:0}.listen .hint{display:block}.listen .play{width:44px;flex:none}.listen.on b{color:#ff9f43}#lList{max-height:52vh;overflow:auto}
 </style>
@@ -82,10 +83,11 @@
     <button class="btn" id="write">Написати сценарій</button>
   </div>
   <div><label class="t" for="text">Текст озвучки: можна вставити свій або виправити</label>
-    <textarea id="text" rows="8" placeholder="Тут з'явиться сценарій"></textarea><div class="hint" id="count"></div></div>
+    <textarea id="text" rows="8" placeholder="Тут з'явиться сценарій"></textarea><div class="hint" id="count"></div><button class="ghost" id="openTry" style="margin-top:10px;width:100%">Послухати сценарій частинами</button></div>
   <div><label class="t" for="voice">Голос</label>
     <div class="row"><select id="voice"></select><button class="ghost" id="openListen" style="flex:none">Послухати</button><button class="ghost" id="openVoice" style="flex:none">Новий голос</button></div></div>
   <div><label class="t" for="speed">Швидкість голосу: <b id="speedNow"></b></label><input type="range" id="speed" min="0.8" max="1.25" step="0.05" value="1"></div>
+  <div><label class="t" for="pitch">Тон голосу: <b id="pitchNow"></b></label><input type="range" id="pitch" min="0.85" max="1.15" step="0.05" value="1"></div>
   <div id="vstyleBox"><label class="t" for="vstyle">Як говорити (англійською, необов'язково)</label><input type="text" id="vstyle" placeholder="Calm documentary narrator, slow pace"></div>
   <div><label class="t" for="look" id="lookLabel"></label><input type="text" id="look" placeholder="Світле тло, латунь, вигляд у розрізі"></div>
   <div><label class="t" for="model">Хто будує сцену</label><select id="model"></select></div>
@@ -128,6 +130,18 @@
   <div id="lList"></div>
   <div class="row"><button class="ghost" id="lAll">Підготувати всі проби</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint" id="lMsg" role="status"></div>
+</div></div>
+
+<div class="modal" id="mTry"><div class="box">
+  <h2>Як звучатиме ваш сценарій</h2>
+  <div class="hint">Озвучте уривок, послухайте й підкрутіть. Записане піде у відео без змін і без повторного запису.</div>
+  <div><label class="t" for="yVoice">Голос</label><select id="yVoice"></select></div>
+  <div class="row"><div><label class="t" for="ySpeed">Швидкість: <b id="ySpeedNow"></b></label><input type="range" id="ySpeed" min="0.8" max="1.25" step="0.05" value="1"></div>
+    <div><label class="t" for="yPitch">Тон: <b id="yPitchNow"></b></label><input type="range" id="yPitch" min="0.85" max="1.15" step="0.05" value="1"></div></div>
+  <div id="yMood"><label class="t">Манера (нова манера потребує нового запису)</label><div class="moods" id="yMoods"></div></div>
+  <div id="yList"></div>
+  <div class="row"><button class="ghost" id="yAll">Озвучити все</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint" id="yMsg" role="status"></div>
 </div></div>
 
 <div class="modal" id="mVoice"><div class="box">
@@ -214,8 +228,10 @@ function fillVoices(select) {
   if (can.some(v => v.id === select)) $("voice").value = select; showStyle();
 }
 const showStyle = () => $("vstyleBox").hidden = !/^(preset|cast):/.test($("voice").value);
-function setSpeed(v) { $("speed").value = $("lSpeed").value = v; const t = Number(v), say = t.toFixed(2).replace(".", ",") + "×" + (t === 1 ? " звичайна" : t < 1 ? " повільніше" : " швидше"); $("speedNow").textContent = $("lSpeedNow").textContent = say; localStorage.setItem("speed", v); player.playbackRate = player.defaultPlaybackRate = t; if (info) $("text").oninput(); }
-$("speed").oninput = $("lSpeed").oninput = e => setSpeed(e.target.value);
+function setSpeed(v) { $("speed").value = $("lSpeed").value = v; const t = Number(v), say = t.toFixed(2).replace(".", ",") + "×" + (t === 1 ? " звичайна" : t < 1 ? " повільніше" : " швидше"); $("ySpeed").value = v; $("speedNow").textContent = $("lSpeedNow").textContent = $("ySpeedNow").textContent = say; localStorage.setItem("speed", v); player.playbackRate = player.defaultPlaybackRate = t; if (info) $("text").oninput(); }
+function setPitch(v) { $("pitch").value = $("yPitch").value = v; const t = Number(v); $("pitchNow").textContent = $("yPitchNow").textContent = t === 1 ? "звичайний" : `${t < 1 ? "нижчий" : "вищий"} на ${Math.round(Math.abs(t - 1) * 100)}%`; localStorage.setItem("pitch", v); }
+$("pitch").oninput = $("yPitch").oninput = e => { setPitch(e.target.value); again(); };
+$("speed").oninput = $("lSpeed").oninput = $("ySpeed").oninput = e => { setSpeed(e.target.value); again(); };
 $("lang").onchange = () => { fillVoices(); $("text").oninput(); }; $("voice").onchange = showStyle;
 $("aspect").onchange = () => $("caps").checked = $("aspect").value === "9:16";
 $("text").oninput = () => { const n = $("text").value.replace(/^#.*$/gm, "").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${dur(n / (info?.pace[$("lang").value] || 2.2) / $("speed").value)}` : ""; };
@@ -283,7 +299,7 @@ function render() {
   $("reuse").onclick = () => { $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); setMode("3d"); script = p.sources?.length ? { sources:p.sources, description:p.description } : null; title = p.title; $("text").focus(); };
   document.querySelectorAll(".shot img").forEach(i => i.onclick = () => { $("bigImg").src = i.src; $("mBig").classList.add("on"); });
 }
-async function run(fn, done) { $("msg").textContent = ""; try { const r = await fn(); after = done || null; poll(); return r; } catch (e) { $("msg").textContent = $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = e.message; } }
+async function run(fn, done) { $("msg").textContent = ""; try { const r = await fn(); after = done || null; poll(); return r; } catch (e) { $("msg").textContent = $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = $("yMsg").textContent = e.message; } }
 async function poll() {
   if (polling) return; polling = true; let last = "";
   while (true) {
@@ -291,7 +307,8 @@ async function poll() {
     const count = j.total ? ` ${/^(Рендерю|Монтую)/.test(j.stage) ? Math.round(j.done / j.total * 100) + "%" : Math.min(j.done + 1, j.total) + "/" + j.total}` : "", text = j.stage + count;
     $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; $("stage").textContent = j.running ? text : "Не вдалося завершити"; $("jobErr").textContent = j.error;
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
-    $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = j.running ? text + "…" : j.error;
+    $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = $("yMsg").textContent = j.running ? text + "…" : j.error;
+    if ($("mTry").classList.contains("on")) lockTry(j.running);
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
     document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
@@ -342,7 +359,7 @@ $("go").onclick = async () => {
   if (!await ready()) return;
   run(async () => {
     const m = $("music").files[0];
-    const { id } = await api("create", { mode, visuals:$("visuals").value, format:$("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, look:$("look").value, model:$("model").value,
+    const { id } = await api("create", { mode, visuals:$("visuals").value, format:$("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, look:$("look").value, model:$("model").value,
       captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "" });
     await open(id);
   });
@@ -376,6 +393,31 @@ const makeSamples = (ids, first) => { const p = run(() => api("voice/sample", { 
 $("lAll").onclick = () => makeSamples(heard().map(v => v.id));
 $("openListen").onclick = async () => { voiceStyle = $("vstyle").value.trim().slice(0, 300); $("lMsg").textContent = jobNow() ? "Зараз іде інше завдання. Нові проби можна створити після нього." : ""; $("mListen").classList.add("on"); await loadSamples(); };
 new MutationObserver(() => { if (!$("mListen").classList.contains("on")) player.pause(); }).observe($("mListen"), { attributes:true, attributeFilter:["class"] });
+// --- сценарій частинами
+const taker = new Audio(), MOODS = [["Звичайно", ""], ["Спокійно", "Calm, warm, unhurried documentary narration"], ["Тепло", "Warm, intimate, friendly, like telling a story to a friend"], ["Напружено", "Tense, hushed, suspenseful storytelling"], ["Енергійно", "Energetic, engaged, brisk and clear"], ["Урочисто", "Solemn, serious, restrained"]];
+let bits = [], bit = -1, later = 0;
+const asked = more => ({ text:$("text").value, lang:$("lang").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, ...more });
+const lockTry = busy => { $("yAll").disabled = busy; $("yList").querySelectorAll("[data-bit]").forEach(b => b.disabled = busy && !bits[b.dataset.bit].ready); $("yList").querySelectorAll("[data-fresh]").forEach(b => b.disabled = busy); };
+function drawTry() {
+  $("yMood").hidden = $("vstyleBox").hidden; const now = $("vstyle").value.trim();
+  $("yMoods").innerHTML = (MOODS.some(m => m[1] === now) ? MOODS : [...MOODS, ["Своя", now]]).map(m => `<button class="ghost ${m[1] === now ? "on" : ""}" data-mood="${esc(m[1])}">${m[0]}</button>`).join("");
+  $("yMoods").querySelectorAll("button").forEach(b => b.onclick = () => { $("vstyle").value = b.dataset.mood; loadTry(); });
+  $("yList").innerHTML = bits.map((x, i) => `${x.title ? `<h3>${esc(x.title)}</h3>` : ""}<div class="listen ${bit === i ? "on" : ""}"><button class="ghost play" data-bit="${i}" aria-label="${bit === i ? "Зупинити" : x.ready ? "Слухати" : "Озвучити"} уривок ${i + 1}">${bit === i ? "■" : "▶"}</button><div><p>${esc(x.text)}</p>${x.ready ? "" : '<span class="hint">ще не озвучено</span>'}</div>${x.ready ? `<button class="ghost" data-fresh="${i}">Перезаписати</button>` : "<span></span>"}</div>`).join("");
+  $("yList").querySelectorAll("[data-bit]").forEach(b => b.onclick = () => { const i = +b.dataset.bit; bit === i ? taker.pause() : bits[i].ready ? hear(i) : record([i]); });
+  $("yList").querySelectorAll("[data-fresh]").forEach(b => b.onclick = () => { taker.pause(); record([+b.dataset.fresh], true); });
+  $("yAll").hidden = bits.every(x => x.ready); lockTry(jobNow());
+}
+async function loadTry() { taker.pause(); try { bits = (await api("parts", asked())).parts; if (!jobNow()) $("yMsg").textContent = ""; } catch (e) { bits = []; $("yMsg").textContent = e.message; } drawTry(); }
+const record = (parts, fresh) => run(() => api("parts/record", asked({ parts, fresh:!!fresh })), async () => { await loadTry(); if ($("mTry").classList.contains("on") && bits[parts[0]]?.ready) hear(parts[0]); });
+async function hear(i, from = 0) {
+  try { const { name } = await api("parts/play", asked({ part:i })); taker.pause(); taker.src = "/api/take.wav?name=" + name; await taker.play(); if (from) taker.currentTime = from * taker.duration; bit = i; } catch (e) { $("yMsg").textContent = e.name === "NotAllowedError" ? "Готово, натисніть ▶" : e.message; } drawTry();
+}
+function again() { clearTimeout(later); if (bit >= 0) later = setTimeout(() => { if (bit >= 0) hear(bit, taker.currentTime / (taker.duration || 1)); }, 250); }  // повзунок чути одразу, з того самого місця
+taker.onended = taker.onpause = () => { bit = -1; if ($("mTry").classList.contains("on")) drawTry(); };
+$("openTry").onclick = () => { if (!$("text").value.trim()) return $("msg").textContent = "Спершу потрібен сценарій: напишіть тему або вставте свій текст."; $("yVoice").innerHTML = $("voice").innerHTML; $("yVoice").value = $("voice").value; $("mTry").classList.add("on"); loadTry(); };
+$("yVoice").onchange = () => { $("voice").value = $("yVoice").value; showStyle(); loadTry(); };
+$("yAll").onclick = () => record(bits.map((x, i) => i).filter(i => !bits[i].ready));
+new MutationObserver(() => { if (!$("mTry").classList.contains("on")) taker.pause(); }).observe($("mTry"), { attributes:true, attributeFilter:["class"] });
 $("openVoice").onclick = () => $("mVoice").classList.add("on"); $("mBig").onclick = () => $("mBig").classList.remove("on");
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest(".modal").classList.remove("on"));
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".modal").forEach(m => m.classList.remove("on")); });
@@ -391,7 +433,7 @@ $("vClone").onclick = () => {
 async function chosen(v) { $("lang").value = v.lang; await loadInfo(v.id); $("lang").value = v.lang; fillVoices(v.id); $("mVoice").classList.remove("on"); }
 
 
-loadInfo().then(() => setSpeed(localStorage.getItem("speed") || 1)).then(loadProjects).then(async () => { loadClaude(); const { script:s } = await api("script"); if (s && !$("text").value) takeScript(s); poll(); });
+loadInfo().then(() => { setSpeed(localStorage.getItem("speed") || 1); setPitch(localStorage.getItem("pitch") || 1); }).then(loadProjects).then(async () => { loadClaude(); const { script:s } = await api("script"); if (s && !$("text").value) takeScript(s); poll(); });
 </script>
 </body>
 </html>

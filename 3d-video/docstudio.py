@@ -206,7 +206,7 @@ class DocMixin:
         return s
 
     def create_doc(self, body):
-        from studio import LANGS, MODELS, SIZES, VIDEO_DIR, VideoError, speed_of, split_sentences
+        from studio import LANGS, MODELS, SIZES, VIDEO_DIR, VideoError, pitch_of, speed_of, split_sentences
         text, lang = (body.get("text") or "").strip(), body.get("lang") if body.get("lang") in LANGS else "en"
         chapters = parse_chapters(text, split_sentences)
         if not chapters:
@@ -218,7 +218,7 @@ class DocMixin:
                 raise VideoError("Зачекайте: ще виконується попереднє завдання.")
         p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "mode": "doc", "created": time.time(), "title": (body.get("title") or chapters[0]["sentences"][0]).strip()[:90],
              "text": text, "lang": lang, "aspect": body.get("aspect") if body.get("aspect") in SIZES else "16:9", "voice": self.voice(body.get("voice")),
-             "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "mostly": body.get("visuals") == "mostly", "model": body.get("model") if body.get("model") in MODELS else "opus",
+             "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "pitch": pitch_of(body), "mostly": body.get("visuals") == "mostly", "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
              "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": "cutaway" if body.get("format") == "cutaway" else "",

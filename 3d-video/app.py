@@ -2,6 +2,7 @@
 """3D-відео: тема -> сценарій -> 3D-анімація з озвучкою. Запуск: подвійний клік по «3D-відео.command»."""
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -122,6 +123,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(studio.view(q.get("id")))
             if path == "/api/samples":
                 return self._json({"ready": studio.samples_ready(q.get("lang"), q.get("style", ""))})
+            if path == "/api/take.wav":
+                name = q.get("name", "")
+                f = VIDEO_DIR / "tmp" / f"take-{name}.wav"
+                return self._media(f) if re.fullmatch(r"[0-9a-f]{24}", name) and f.exists() else self._json({"error": "Немає такого уривка."}, 404)
             if path == "/api/sample.wav":
                 f = studio.sample(q.get("voice"), q.get("lang"), q.get("style", ""))[0]
                 return self._media(f) if f.exists() else self._json({"error": "not found"}, 404)
@@ -183,6 +188,13 @@ class Handler(BaseHTTPRequestHandler):
             if not text or not LANGS.get(lang, (0, 0))[1]:
                 raise VideoError("Опишіть голос. Створити голос за описом можна всіма мовами, крім шведської та української.")
             return studio.start(None, studio.design_voice, text, lang)
+        if path == "/api/parts":
+            return studio.list_parts(body)
+        if path == "/api/parts/play":
+            return studio.play_part(body)
+        if path == "/api/parts/record":
+            studio.script_parts(body)  # помилку видно одразу, а не після запуску
+            return studio.start(None, studio.record_parts, body)
         if path == "/api/voice/sample":
             ids, lang, style = body.get("voices") or [], body.get("lang"), body.get("style") or ""
             for vid in ids:

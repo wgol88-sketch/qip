@@ -15,7 +15,7 @@ from brain import MODELS, Brain, BrainError
 from style import join_abbr
 from docstudio import DocMixin
 from sound import write_bed
-from tts_worker import RATE, read_wav, write_wav
+from tts_worker import RATE, louder, read_wav, shape, take_key, write_wav
 from voices import cast, engine, speaks
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -58,6 +58,14 @@ def speed_of(body):
     """Швидкість голосу: від 0,8 до 1,25."""
     try:
         return round(min(1.25, max(.8, float(body.get("speed") or 1))), 2)
+    except (TypeError, ValueError):
+        return 1
+
+
+def pitch_of(body):
+    """Висота голосу: від 0,85 до 1,15."""
+    try:
+        return round(min(1.15, max(.85, float(body.get("pitch") or 1))), 2)
     except (TypeError, ValueError):
         return 1
 
@@ -302,17 +310,79 @@ class Studio(DocMixin):
             Path(upload).unlink(missing_ok=True)
 
     # --- голос
-    def speak(self, p, sentences, folder, label):
+    def speaker(self, p):
+        """Голос відео в тому вигляді, якого чекає озвучка."""
         v = dict(p["voice"])
         if not speaks(v, p["lang"]):
             raise VideoError("Цей голос не говорить мовою відео. Оберіть інший.")
         v["style"] = p.get("voice_style", "")
         if v["kind"] == "cast":
-            self.make_samples([v["id"]], p["lang"], v["style"])
             v = {**self.sample(v["id"], p["lang"], v["style"])[1], "kind": "clone"}
         elif v["kind"] == "clone":
             v["ref_lang"] = v.get("lang")
-        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "engine": engine(p["lang"]), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+        return v
+
+    def speak(self, p, sentences, folder, label, fresh=False):
+        v = self.speaker(p)
+        if p["voice"]["kind"] == "cast":
+            self.make_samples([p["voice"]["id"]], p["lang"], p.get("voice_style", ""))
+        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "takes": str(VIDEO_DIR / "takes"), "fresh": fresh, "pitch": p.get("pitch", 1), "engine": engine(p["lang"]), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+
+    # --- проба сценарію частинами
+    def script_parts(self, body):
+        """Сценарій уривками по кілька речень. Готові ті, де записано кожне речення."""
+        from docstudio import parse_chapters
+        lang = body.get("lang") if body.get("lang") in LANGS else "en"
+        p = {"lang": lang, "voice": self.voice(body.get("voice")), "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "pitch": pitch_of(body)}
+        v, parts = self.speaker(p), []
+        for c in parse_chapters((body.get("text") or "").strip()[:30000], split_sentences):
+            title, group, n = c["title"], [], 0
+            for k, s in enumerate(c["sentences"]):
+                group.append(s)
+                n += len(s.split())
+                if n >= 40 and sum(len(x.split()) for x in c["sentences"][k + 1:]) >= 12 or k == len(c["sentences"]) - 1:
+                    files = [VIDEO_DIR / "takes" / (take_key(x, v, lang) + ".wav") for x in group]
+                    parts.append({"title": title, "sentences": group, "files": files, "ready": all(f.exists() and f.with_suffix(".json").exists() for f in files)})
+                    title, group, n = "", [], 0
+        if not parts:
+            raise VideoError("Спершу потрібен сценарій.")
+        return p, parts
+
+    def list_parts(self, body):
+        return {"parts": [{"title": x["title"], "text": " ".join(x["sentences"]), "ready": x["ready"]} for x in self.script_parts(body)[1]]}
+
+    def record_parts(self, body):
+        p, parts = self.script_parts(body)
+        want = [parts[int(i)] for i in body.get("parts") or [] if 0 <= int(i) < len(parts)]
+        folder = VIDEO_DIR / "tmp" / uuid.uuid4().hex
+        folder.mkdir(parents=True)
+        for f in (VIDEO_DIR / "takes").glob("*"):  # записи, яких місяць ніхто не слухав і не брав у відео
+            if time.time() - f.stat().st_mtime > 30 * 86400:
+                f.unlink(missing_ok=True)
+        try:
+            self.speak(p, [s for x in want for s in x["sentences"]], folder, "Озвучую уривок", bool(body.get("fresh")))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def play_part(self, body):
+        """Збирає уривок із готових записів. Нова швидкість чи тон не потребують нового запису."""
+        import numpy as np
+        p, parts = self.script_parts(body)
+        i = int(body.get("part", -1))
+        if not 0 <= i < len(parts) or not parts[i]["ready"]:
+            raise VideoError("Цей уривок ще не озвучено.")
+        name = hashlib.sha1(json.dumps([[f.name, f.stat().st_mtime_ns] for f in parts[i]["files"]] + [p["speed"], p["pitch"]]).encode()).hexdigest()[:24]
+        out = VIDEO_DIR / "tmp" / f"take-{name}.wav"
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            for f in out.parent.glob("take-*.wav"):
+                if time.time() - f.stat().st_mtime > 3600:
+                    f.unlink(missing_ok=True)
+            part = out.with_name(f"{uuid.uuid4().hex}.wav")
+            write_wav(part, np.concatenate([x for f in parts[i]["files"] for x in (louder(read_wav(f)[0]), np.zeros(int(.24 * RATE), np.float32))]))
+            shape(part, p["speed"], p["pitch"], ffmpeg_exe())
+            part.replace(out)
+        return {"name": name}
 
     def narrate(self, p):
         d = self.dir(p["id"])
@@ -551,7 +621,7 @@ class Studio(DocMixin):
                 raise VideoError("Зачекайте: ще виконується попереднє завдання.")
         p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "created": time.time(), "title": (body.get("title") or sentences[0]).strip()[:90],
              "text": text, "lang": lang, "aspect": body.get("aspect") if body.get("aspect") in SIZES else "16:9", "voice": self.voice(body.get("voice")),
-             "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "model": body.get("model") if body.get("model") in MODELS else "opus",
+             "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "pitch": pitch_of(body), "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "sentences": sentences,
              "facts": str(body.get("facts") or "")[:20000], "description": str(body.get("description") or "")[:3000],
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:30]}
