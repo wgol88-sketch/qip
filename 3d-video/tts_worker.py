@@ -98,7 +98,18 @@ def align(text, heard, duration):
         e = min(max(e, s), duration)
         out.append({"w": w, "s": round(s, 3), "e": round(e, 3)})
         last = s
-    score = difflib.SequenceMatcher(None, "".join(a), "".join(b), autojunk=False).ratio()
+    # Whisper пише числа цифрами («1942»), а в тексті вони словами: таке місце не є помилкою вимови
+    x, y, spoken = [], [], 0
+    digits = lambda ws: any(c.isdigit() for w in ws for c in w)
+    for op, i, j, k, n in match.get_opcodes():
+        if op == "replace" and digits(a[i:j]) != digits(b[k:n]) and j - i <= 6 and n - k <= 6:
+            spoken += j - i
+        else:
+            x, y = x + a[i:j], y + b[k:n]
+    ratio = lambda p, q: difflib.SequenceMatcher(None, "".join(p), "".join(q), autojunk=False).ratio()
+    score = ratio(a, b)
+    if spoken and x and y:  # решта речення має збігтися сама
+        score = max(score, ratio(x, y))
     return out, score
 
 
@@ -206,11 +217,11 @@ def job_speak(job):
                 best = (score, audio, words, duration)
             if not whisper or score >= GOOD_MATCH:
                 break
-            emit("log", text=f"Речення {i + 1}: голос збігся з текстом на {score:.0%}, пробую ще раз.")
+            emit("log", text=f"Речення {i + 1} «{text[:60]}»: голос збігся з текстом на {score:.0%}, пробую ще раз.")
         score, audio, words, duration = best
         write_wav(path, audio)
         if whisper and score < GOOD_MATCH:
-            emit("log", text=f"⚠️ Речення {i + 1}: прослухайте, голос може відрізнятися від тексту ({score:.0%}).")
+            emit("log", text=f"⚠️ Речення {i + 1} «{text[:60]}»: прослухайте, голос може відрізнятися від тексту ({score:.0%}).")
         result.append({"text": text, "file": path.name, "duration": round(duration, 3), "words": words,
                        "score": round(score, 2) if whisper else None})
     emit("result", sentences=result)

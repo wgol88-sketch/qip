@@ -504,6 +504,15 @@ class Kit(unittest.TestCase):
             media._rest.clear()
             media._memo.clear()
 
+    def test_spoken_numbers(self):
+        """Числа, які Whisper записав цифрами, не є помилкою вимови; чужий текст і далі помітний."""
+        from tts_worker import align
+        score = lambda text, heard: align(text, [(w, i * .3, i * .3 + .3) for i, w in enumerate(heard.split())], 3)[1]
+        self.assertGreater(score("Am zwölften Februar neunzehnhundertzweiundvierzig verlässt sie Bermuda.", "Am 12. Februar 1942 verlässt sie Bermuda."), .95)
+        self.assertGreater(score("Kaliber: zweihundertdrei Millimeter.", "Kaliber 203 mm."), .95)
+        self.assertLess(score("Er findet niemanden.", "2023"), .5)
+        self.assertLess(score("Der Turm dreht 1922 die Rohre zur Seite.", "Der 5 Hund bellt."), .5)
+
     def test_pick_runs(self):
         from docstudio import pick_runs
         run = lambda a, b: {"from": a, "to": b}
