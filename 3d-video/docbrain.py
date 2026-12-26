@@ -149,13 +149,14 @@ Verified facts for this chapter, the only ones you may state as fact:
                 "mechanism": o["mechanism"], "words": count, "seconds": round(count / pace(lang))}
 
     # ---------- кадри ----------
-    def plan_shots(self, title, chapter, shots, language, look, seconds3d=0, footage=False, chart=False, opening=False):
+    def plan_shots(self, title, chapter, shots, language, look, seconds3d=0, footage=False, chart=False, opening=False, news=False):
         about = dict(show=text_(), subject=text_("proper name of the one ship, person, place, building or object this shot is about, as Wikimedia Commons spells it; empty if none"), video=dict(type="boolean"), queries=list_(text_()), graphic=GRAPHIC, **({"map": CHART} if chart else {}))
         lines = "\n".join(f"{i} ({s['length']:.1f}s): {s['text']}" for i, s in enumerate(shots))
         out = self.ask("You are the picture editor of a documentary channel. You illustrate narration with real archive photographs, footage and clean information graphics.", f"""Documentary: "{title}". Chapter: "{chapter}". The narration is cut into {len(shots)} shots:
 {lines}
 {f'Author wishes for the look: {look}' if look else ''}
-
+{"""This is a daily news programme. The events are hours old, so no free picture of the event itself exists: never plan a picture that pretends to be one. Show what can be shown honestly: the named person in an official portrait, the named building, city, border, port, ministry or parliament, the type of vehicle or plant, a general view of the kind of place. For war and disasters no wounded or dead people and no scenes of destruction from another event. `subject` is almost always filled: person, city, institution. Make `graphic` more frequent, about every second shot: place for where it happens, stat for a key number, person at the first mention, list for decisions, quote only for exact words with the speaker.
+""" if news else ""}
 For every shot, in order:
 - `show`: the one real picture that shows what is being said, in English, concrete: who or what, where, doing what, which era. The picture follows the words closely: when the voice names a ship, a person, a monument, a building or a document, show that very one at that moment, not something similar. When it says what happened to it, show that: the tow, the scrapyard, the empty berth.
 - `subject`: the proper name of that one thing or person, so its own photograph can be found. Empty for general sentences.

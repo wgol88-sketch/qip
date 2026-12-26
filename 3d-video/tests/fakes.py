@@ -62,7 +62,7 @@ state = Path(os.environ["FAKE_STATE"] + ".claude")
 def count(k):
     with open(state, "a") as f: f.write(k + "\n")
     return state.read_text().split("\n").count(k)
-assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic", "Suggest topics", "YouTube package")) else "")
+assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic", "Suggest topics", "YouTube package", "News desk")) else "")
 import re
 SEEN = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"Navy","url":"https://navy.mil/x"}]'}]}})
 G = lambda **k: {"type": "none", "title": "", "items": [], "active": -1, "start": 0, "end": 0, "unit": "", **k}
@@ -76,6 +76,18 @@ elif text.startswith("YouTube package"):
     C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", **k}
     out = {"titles": [{"text": f"Titel <{i}>", "why": "чому"} for i in range(5)], "description": "Der <erste> Satz.", "tags": ["Schiff", "schiff", "a, b"] + ["langer Suchbegriff %d" % i for i in range(60)],
            "hashtags": ["#Schiff", "See Fahrt", "1942"], "covers": [C(0), C(1, side="right", mark="circle"), C(999, x=7, text="")], "prompt": "A ship", "prompt_side": "left"}
+elif text.startswith("News desk"):
+    count("news"); region = "Germany" if "in Germany." in text else "Ukraine" if "in Ukraine." in text else "x"
+    import datetime; day = datetime.datetime.now(datetime.timezone.utc).date(); urls = [f"https://{h}/{region}{i}" for i in range(4) for h in ("dw.com", "amp.dw.com", "bbc.co.uk", "rt.com")]
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Links: " + json.dumps([{"title": "t", "url": u} for u in urls])}]}}))
+    if region == "Ukraine" and os.path.exists(os.environ["FAKE_STATE"] + ".limit"): print(json.dumps({"type": "result", "is_error": True, "result": "You have hit your session limit"})); sys.exit(1)
+    S = lambda i, hosts, d=day: {"title": f"{region} {i}", "what": "Що", "when": "heute", "facts": [f"{region} fact {i} 5000 (DW)"], "sides": "Kyiv says" if i == 0 else "", "weight": 5, "sources": [{"title": h, "url": f"https://{h}/{region}{i}", "published": str(d)} for h in hosts]}
+    out = {"stories": [S(0, ["dw.com", "bbc.co.uk"]), S(1, ["dw.com", "amp.dw.com"]), S(2, ["dw.com", "rt.com"]), S(3, ["dw.com", "bbc.co.uk"], day - datetime.timedelta(days=5)), S(0, ["dw.com", "invented.example"])]}
+elif text.startswith("Make the running order"):
+    out = {"order": [1, 1, 99, 0], "same": []}
+elif text.startswith("Write the news programme"):
+    n = len(re.findall(r"^Story \d+", text, re.M)); assert "Kyiv says" in text
+    out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "text": f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen."} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 4
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}

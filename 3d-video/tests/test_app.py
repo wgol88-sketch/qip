@@ -215,6 +215,38 @@ class Topics(App):
             self.assertEqual([t["title"] for t in self.call("/api/topics")["topics"]], [title])
 
 
+class News(App):
+    PORT = 8763
+
+    def test_news(self):
+        """Лишаються свіжі новини з двох різних сайтів; після ліміту готові країни не шукаються вдруге."""
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/news", {"regions": ["xx"]})
+        (self.tmp / "state.limit").touch()
+        self.call("/api/news", {"regions": ["ua", "de"], "seconds": 300})
+        self.assertIn("Ліміт", self.wait()["error"])
+        (self.tmp / "state.limit").unlink()
+        self.call("/api/news", {"regions": ["ua", "de"], "seconds": 300})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        self.assertEqual((self.tmp / "state.claude").read_text().split("\n").count("news"), 3)
+        r = self.call("/api/news")
+        self.assertEqual([s["title"] for s in r["stories"]], ["Germany 0", "Ukraine 0"])
+        self.assertEqual({s["title"] for s in r["stories"][0]["sources"]}, {"dw.com", "bbc.co.uk"})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/news/write", {"stories": [], "lang": "de"})
+        self.call("/api/news/write", {"stories": [0, 1], "lang": "de", "seconds": 120})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        s = j["result"]
+        self.assertEqual((s["script"].count("# Thema"), s["format"], len(s["sources"])), (2, "news", 4))
+        pid = self.call("/api/create", {**s, "text": s["script"], "title": "N1", "voice": "preset:Ryan", "visuals": "", "insert3d": ""})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p = json.loads((self.tmp / "video" / "projects" / pid / "project.json").read_text())
+        self.assertEqual((p["style"], p["video"], p["inserts"]), ("news", "video.mp4", []))
+
+
 class Documentary(App):
     PORT = 8767
 

@@ -183,7 +183,7 @@ def doc(folder, worker, workers):
                 at = max(0, min((length - need) * .3, 8)) if length > need else 0
                 look = f"setpts={slow:.3f}*PTS,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={FPS},setsar=1,format=yuv420p"
                 source = ["-stream_loop", 3, "-ss", f"{at:.2f}", "-i", src]
-                if not (s.get("graphic") or s.get("chapter") or s.get("captions") or s.get("fade")):
+                if not (s.get("graphic") or s.get("tag") or s.get("chapter") or s.get("captions") or s.get("fade")):
                     run(*source, "-vf", look, "-frames:v", n, *ENCODE, part)
                     os.replace(part, final)
                     continue

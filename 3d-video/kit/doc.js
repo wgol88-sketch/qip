@@ -93,6 +93,7 @@ window.frame = async (n, src) => {
   const t = n / S.fps, d = S.frames / S.fps; g.globalAlpha = 1; g.filter = 'none'; photo(t / d, t);
   const q = S.graphic; if (q && DRAW[q.type] && !(S.chapter && d < 5)) { const from = S.chapter ? 3.3 : S.prev ? -9 : .15, k = ez((t - from) / .45) * (S.next ? 1 : 1 - io((t - d + .3) / .3)); if (k > 0) { g.save(); DRAW[q.type](q, k, S.prev ? t : t - from); g.restore(); } }
   if (S.chapter) chapter(S.chapter, t, d);
+  if (S.tag) { g.save(); g.globalAlpha = 1; g.textAlign = 'right'; font(24 * U, true); const w = g.measureText(S.tag).width; g.fillStyle = 'rgba(8,11,17,.62)'; g.fillRect(W - w - 74 * U, 38 * U, w + 36 * U, 46 * U); g.fillStyle = '#fff'; g.fillText(S.tag, W - 56 * U, 69 * U); g.restore(); }
   captions(t); if (S.fade) { const f = io((t - d + .8) / .7); if (f > 0) { g.globalAlpha = f; g.fillStyle = '#05080f'; g.fillRect(0, 0, W, H); } }
   return out.toDataURL('image/jpeg', .93);
 };

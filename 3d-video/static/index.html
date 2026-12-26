@@ -73,7 +73,7 @@
 <body>
 <aside>
   <div class="top"><h1>3D-відео</h1><span><button class="ghost" id="openKeys">Стоки</button> <button class="ghost" id="openClaude"><span class="dot" id="dot"></span>Claude</button></span></div>
-  <div class="tabs" role="tablist"><button role="tab" data-mode="3d">3D-анімація</button><button role="tab" data-mode="doc">Документальне</button></div>
+  <div class="tabs" role="tablist"><button role="tab" data-mode="3d">3D-анімація</button><button role="tab" data-mode="doc">Документальне</button><button id="openNews">Новини дня</button></div>
   <div class="block">
     <div><div class="head"><label class="t" for="topic">Тема</label><button class="link" id="openTopics">Порадь теми</button></div><textarea id="topic" rows="3" placeholder="Чому ліфт не падає, якщо перерізати трос"></textarea></div>
     <div class="row"><div><label class="t" for="format">Сюжет</label><select id="format"></select></div>
@@ -124,6 +124,15 @@
   <div><label class="t" for="tFormat">Рубрика</label><select id="tFormat"></select></div>
   <div class="row"><button class="btn" id="tFind">Знайти теми</button><button class="ghost" id="tLast">Попередні теми</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint">Claude шукає в інтернеті й пропонує шість тем із фактами та джерелами. Це кілька хвилин.</div>
+</div></div>
+
+<div class="modal" id="mNews"><div class="box">
+  <h2>Новини дня</h2>
+  <div class="hint">Claude шукає події останніх 24 годин. Лишаються тільки ті, про які пишуть щонайменше два різні сайти.</div>
+  <div class="moods" id="nRegions"></div>
+  <div><label class="t" for="nSecs">Тривалість випуску</label><select id="nSecs"><option value="300">5 хвилин</option><option value="480">8 хвилин</option><option value="600">10 хвилин</option><option value="900">15 хвилин</option></select></div>
+  <div class="row"><button class="btn" id="nFind">Зібрати новини</button><button class="ghost" id="nLast">Останній список</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint">Мова й голос беруться з форми ліворуч.</div>
 </div></div>
 
 <div class="modal" id="mListen"><div class="box">
@@ -346,7 +355,7 @@ async function poll() {
     if ($("mTry").classList.contains("on")) lockTry(j.running);
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
-    document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
+    document.querySelectorAll("#mVoice button:not([data-close]), #nWrite, #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
     document.querySelectorAll("#ytMake, #ytOwn, .covers button, .covers input, .covers select").forEach(b => b.disabled = j.running);
     if (!j.running) {
       polling = false; const f = after; after = null;
@@ -384,7 +393,27 @@ function showTopics(r) {
 $("openTopics").onclick = async () => { options($("tFormat"), [["", "Будь-яка, запропонуй різні"], ...Object.entries(info.docFormats).filter(f => f[0] !== "free")]); if (!$("tWish").value) $("tWish").value = $("topic").value; $("tLast").hidden = !(await api("topics")).topics.length; $("mTopics").classList.add("on"); };
 $("tLast").onclick = async () => { showTopics(await api("topics")); $("mTopics").classList.remove("on"); };
 $("tFind").onclick = async () => { if (!await ready()) return; $("mTopics").classList.remove("on"); run(() => api("topics", { wish:$("tWish").value, format:$("tFormat").value, lang:$("lang").value, model:$("model").value }), showTopics); };
-function takeScript(s, start) { script = s; title = s.titles[0] || ""; $("text").value = s.script; $("text").oninput(); $("lang").value = s.lang; fillVoices($("voice").value); setMode(s.mode || "3d"); showScript(); if (start) $("go").click(); }
+// --- новини дня: країни -> список із джерелами -> випуск
+const newsPick = () => [...document.querySelectorAll("[data-story]:checked")].map(b => +b.dataset.story);
+function showNews(r) {
+  closed = project?.id || closed; project = null; loadProjects(); const safe = u => /^https?:/.test(u) ? esc(u) : "#", when = new Date(r.at * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" });
+  $("view").innerHTML = `<div class="head"><h2>Новини дня</h2><button class="ghost" data-shut>✕ Закрити</button></div><p class="hint">Зібрано: ${when}. Зніміть позначку з того, що не потрібно. Перевірте джерела: свіжі новини часто уточнюють.</p>
+    <div class="line"><button class="btn" id="nWrite"></button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
+  const count = () => { const n = newsPick().length; $("nWrite").textContent = `Написати випуск (новин: ${n})`; $("nWrite").disabled = !n || jobNow(); }; document.querySelectorAll("[data-story]").forEach(b => b.onchange = count); count();
+  $("nWrite").onclick = async () => { if (await ready()) run(() => api("news/write", { stories:newsPick(), lang:$("lang").value, seconds:+$("nSecs").value, speed:+$("speed").value, model:$("model").value }), s => takeScript(s)); };
+}
+$("openNews").onclick = async () => {
+  const saved = JSON.parse(localStorage.getItem("regions") || "null") || Object.keys(info.regions), last = await api("news");
+  $("nRegions").innerHTML = Object.entries(info.regions).map(([k, v]) => `<button class="ghost ${saved.includes(k) ? "on" : ""}" aria-pressed="${saved.includes(k)}" data-region="${k}">${esc(v)}</button>`).join("");
+  document.querySelectorAll("[data-region]").forEach(b => b.onclick = () => b.setAttribute("aria-pressed", b.classList.toggle("on"))); $("nSecs").value = localStorage.getItem("newsSecs") || 600;
+  $("nLast").hidden = !last.stories.length; $("nLast").onclick = () => { $("mNews").classList.remove("on"); showNews(last); }; $("mNews").classList.add("on");
+};
+$("nFind").onclick = async () => {
+  const regions = [...document.querySelectorAll("[data-region].on")].map(b => b.dataset.region); if (!await ready()) return;
+  localStorage.setItem("regions", JSON.stringify(regions)); localStorage.setItem("newsSecs", $("nSecs").value); $("mNews").classList.remove("on");
+  run(() => api("news", { regions, seconds:+$("nSecs").value, model:$("model").value }), showNews);
+};
+function takeScript(s, start) { script = s; title = s.titles[0] || ""; $("text").value = s.script; $("text").oninput(); $("lang").value = s.lang; fillVoices($("voice").value); setMode(s.mode || "3d"); if (s.format === "news") { $("insert3d").value = ""; $("visuals").value = ""; $("insert3d").onchange?.(); } showScript(); if (start) $("go").click(); }
 $("write").onclick = async () => {
   if (!$("topic").value.trim()) return $("msg").textContent = "Напишіть тему.";
   if (!await ready()) return; const auto = $("auto").checked;
@@ -395,7 +424,7 @@ $("go").onclick = async () => {
   if (!await ready()) return;
   run(async () => {
     const m = $("music").files[0];
-    const { id } = await api("create", { mode, visuals:$("visuals").value, format:$("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, look:$("look").value, model:$("model").value,
+    const { id } = await api("create", { mode, visuals:$("visuals").value, format:script?.format || $("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, look:$("look").value, model:$("model").value,
       captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "" });
     await open(id);
   });

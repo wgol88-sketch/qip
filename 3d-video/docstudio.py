@@ -221,7 +221,7 @@ class DocMixin:
              "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "pitch": pitch_of(body), "mostly": body.get("visuals") == "mostly", "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
-             "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": "cutaway" if body.get("format") == "cutaway" else "",
+             "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": body["format"] if body.get("format") in ("cutaway", "news") else "",
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
         if body.get("insert3d") == "one" and not 0 <= p["mechanism"] < len(chapters):
             p["mechanism"] = min(1, len(chapters) - 1)
@@ -230,7 +230,7 @@ class DocMixin:
         if src and src.is_file():
             p["music"] = "music" + src.suffix
             shutil.move(src, self.dir(p["id"]) / p["music"])
-        if p["style"]:  # замість стокових кадрів тут морська карта з фото
+        if p["style"] == "cutaway":  # замість стокових кадрів тут морська карта з фото
             p["mostly"] = p["footage"] = False
         self.save(p)
         self.start(p["id"], self.run_all, p)
@@ -334,7 +334,7 @@ class DocMixin:
             lengths = [p["shots"][k]["length"] for k in idx]
             want = 25 if i == p["mechanism"] else max(12, sum(lengths) * p["share"]) if p.get("share") else 0
             chart = p.get("style") == "cutaway"
-            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want, p.get("footage", False), chart, chart and not i)
+            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want, p.get("footage", False), chart, chart and not i, p.get("style") == "news")
             if chart:  # довгий уривок стає кількома сценами
                 want *= 1.1
                 out["models"] = [{"from": a + r["from"], "to": b + r["from"]} for r in out["models"] if 0 <= r["from"] <= r["to"] for a, b in cut_scenes([p["shots"][k] for k in idx[r["from"]:r["to"] + 1]], 55)]
@@ -733,6 +733,8 @@ class DocMixin:
                 if s.get("map"):
                     was = before.get("map") if k - 1 not in inside and before.get("ch") == s["ch"] else None
                     spec["map"] = {"places": s["map"]["places"], "route": s["map"]["route"], **({"from": {**was, "photo": bool(before.get("media"))}} if was else {})}
+                if p.get("style") == "news" and (tag := self.news_label(p, m)):
+                    spec["tag"] = tag
                 if g and k - 1 not in inside and same_graphic(before.get("graphic"), g):
                     spec["prev"] = {"active": before["graphic"]["active"]}
                 elif g:
