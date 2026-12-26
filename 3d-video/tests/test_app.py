@@ -252,6 +252,34 @@ class Documentary(App):
             self.assertIn(part, about)
         self.assertEqual([x["id"] for x in self.call("/api/projects")], [pid], "3D-вставка не показується окремим відео")
 
+        # матеріали для YouTube готуються самі й лишаються в межах YouTube
+        s = p["seo"]
+        self.assertTrue(s, j["log"])
+        self.assertEqual((len(s["titles"]), s["titles"][0]["text"], s["hashtags"], len(s["covers"])), (5, "Titel 0", ["#Schiff", "#SeeFahrt"], 3), j["log"])
+        self.assertLessEqual(sum(len(t) + 3 for t in s["tags"]), 500)
+        self.assertEqual((s["tags"][:2], "<" in s["about"], s["about"].startswith("Der erste Satz.")), (["Schiff", "a b"], False, True))
+        self.assertTrue(s["about"].endswith("#Schiff #SeeFahrt"))
+        from PIL import Image
+        def shape(i):
+            with Image.open(d / f"cover-{i}.jpg") as im:
+                return im.size
+
+        self.assertEqual([shape(i) for i in (1, 2, 3)], [(1280, 720)] * 3)
+        self.assertLess((d / "cover-1.jpg").stat().st_size, 2_000_000)
+        was = [(d / f"cover-{i}.jpg").read_bytes() for i in (1, 2)]
+        self.call("/api/cover", {"id": pid, "cover": 0, "text": "Drei Kanonen", "side": "right"})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertEqual([(d / f"cover-{i}.jpg").read_bytes() == was[i - 1] for i in (1, 2)], [False, True])
+        (self.tmp / "video" / "tmp" / "own.jpg").write_bytes(was[1])
+        self.call("/api/cover", {"id": pid, "file": "own.jpg"})
+        self.assertEqual(self.wait()["error"], "")
+        s = self.call("/api/project?id=" + pid)["seo"]
+        self.assertEqual(([c["own"] for c in s["covers"]], s["covers"][0]["text"], shape(4)), ([False] * 3 + [True], "Drei Kanonen", (1280, 720)))
+        for bad in ({"id": pid, "cover": 9}, {"id": pid, "file": "../project.json"}, {"id": pid}):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.call("/api/cover", bad)
+            self.assertEqual(e.exception.code, 400)
+
         # заміна одного кадру переробляє лише його
         k = next(i for i, x in enumerate(p["shots"]) if x["media"] and x["media"]["photo"])
         before = {f.name: f.stat().st_mtime_ns for f in (d / "segs").iterdir()}

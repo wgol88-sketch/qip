@@ -151,6 +151,7 @@ window.boot = async (sceneUrl, tl) => {
     if (red) { const a = g.createRadialGradient(W / 2, H / 2, D * .4, W / 2, H / 2, D); a.addColorStop(0, 'rgba(255,40,0,0)'); a.addColorStop(1, `rgba(255,40,0,${.32 * red})`); g.fillStyle = a; g.fillRect(0, 0, W, H); }
     return [i, p, q];
   }
+  window.cleanAt = t => { draw(t); return out.toDataURL('image/jpeg', .95); };  // для обкладинки: без написів
   window.renderAt = (t, quality = .94) => { const [i, p] = draw(t); overlay(i, p); captions(t); const f = tl.insert ? 0 : ss(t, tl.duration - .5, tl.duration - .05); if (f) { g.fillStyle = `rgba(5,8,16,${f})`; g.fillRect(0, 0, W, H); } return out.toDataURL('image/jpeg', quality); };
 
   // Автоматична перевірка кадру: що не так і в якій сцені

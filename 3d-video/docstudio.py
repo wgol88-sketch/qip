@@ -774,24 +774,10 @@ class DocMixin:
         for f in ("bed.wav", "list.txt", "doc.json"):
             (d / f).unlink(missing_ok=True)
         self.subtitles(p, words)
-        self.describe(p, inside)
+        self.describe(p)
         p["video"], p["built"], p["dirty"] = "video.mp4", time.time(), False
         self.save(p)
         return {"video": p["video"]}
-
-    def describe(self, p, inside):
-        """Опис для YouTube: розділи з часом, джерела фактів, автори фото."""
-        clock = lambda t: f"{int(t) // 60:02}:{int(t) % 60:02}"
-        lines = [p["title"], "", p["description"]]
-        named = [c for c in p["chapters"] if c["title"]]
-        if len(named) > 2:
-            lines += [""] + [f"{clock(0 if c is named[0] else c['start'])} {c['title']}" for c in named]
-        if p["sources"]:
-            lines += ["", "Sources:"] + [f"{x['title']}: {x['url']}" for x in p["sources"]]
-        credit = sorted({f"{m['author']} / {m['source']}: {m['page']}" for k, s in enumerate(p["shots"]) if k not in inside and (m := s.get("media")) and m.get("page")})
-        if credit:
-            lines += ["", "Photos and footage:"] + credit
-        (self.dir(p["id"]) / "description.txt").write_text("\n".join(lines), encoding="utf-8")
 
     # --- заміна кадру
     def more_video(self, pid):
@@ -901,4 +887,5 @@ class DocMixin:
                 for n, k in enumerate(range(q["from"], q["to"] + 1)):
                     out["shots"][k]["still"] = stills[n] if n < len(stills) else None
                 out["shots"][q["from"]]["undo"] = (d / "scene-before.js").exists()
+        out["seo"] = self.view_seo(p)
         return out

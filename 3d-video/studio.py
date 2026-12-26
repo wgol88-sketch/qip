@@ -14,6 +14,7 @@ from pathlib import Path
 from brain import MODELS, Brain, BrainError
 from style import join_abbr
 from docstudio import DocMixin
+from publish import PublishMixin
 from sound import write_bed
 from tts_worker import RATE, louder, read_wav, shape, take_key, write_wav
 from voices import cast, engine, speaks
@@ -114,7 +115,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin):
+class Studio(DocMixin, PublishMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
@@ -556,10 +557,7 @@ class Studio(DocMixin):
                "-movflags", "+faststart", d / "video.part.mp4")
         (d / "video.part.mp4").replace(d / "video.mp4")
         self.subtitles(p, p["words"])
-        about = [p["title"], "", p.get("description", "")]
-        if p.get("sources"):
-            about += ["", "Джерела:"] + [f"{x['title']}: {x['url']}" for x in p["sources"]]
-        (d / "description.txt").write_text("\n".join(about), encoding="utf-8")
+        self.describe(p)
         shutil.rmtree(frames, ignore_errors=True)
         (d / "bed.wav").unlink(missing_ok=True)
         p["video"], p["built"] = "video.mp4", time.time()
@@ -570,12 +568,16 @@ class Studio(DocMixin):
     def run_all(self, p):
         """Кожен крок зберігається, тому «Продовжити» починає з місця зупинки."""
         if p.get("mode") == "doc":
-            return self.run_doc(p)
+            made = self.run_doc(p)
+            self.auto_package(p)
+            return made
         if "words" not in p:
             self.narrate(p)
         if not p.get("ready"):
             self.scene(p)
-        return self.render(p)
+        made = self.render(p)
+        self.auto_package(p)
+        return made
 
     def write_script(self, body):
         """Швидший голос встигає більше слів, тому текст рахується з урахуванням швидкості."""
@@ -666,6 +668,7 @@ class Studio(DocMixin):
         p, d = self.load(pid), self.dir(pid)
         if p.get("mode") == "doc":
             return self.view_doc(p)
+        p["seo"] = self.view_seo(p)
         for k in ("words", "voice", "facts", "sounds"):
             p.pop(k, None)
         p["stills"] = sorted(f.name for f in d.glob("still-*.jpg"))

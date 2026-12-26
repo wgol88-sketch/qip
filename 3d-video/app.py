@@ -151,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"Внутрішня помилка: {e}"}, 500)
 
     def _act(self, path, body):
-        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics"):
+        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package"):
             if not find_claude():
                 raise VideoError("Спершу встановіть Claude Code: кнопка «Claude» вгорі.")
         if path == "/api/script":
@@ -164,6 +164,10 @@ class Handler(BaseHTTPRequestHandler):
             return studio.change(body)
         if path == "/api/topics":
             return studio.start(None, studio.find_topics, body)
+        if path == "/api/package":
+            return studio.package(body.get("id"))
+        if path == "/api/cover":
+            return studio.edit_cover(body)
         if path == "/api/rematch":
             return studio.rematch(body.get("id"))
         if path == "/api/more-video":

@@ -62,7 +62,7 @@ state = Path(os.environ["FAKE_STATE"] + ".claude")
 def count(k):
     with open(state, "a") as f: f.write(k + "\n")
     return state.read_text().split("\n").count(k)
-assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic", "Suggest topics")) else "")
+assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic", "Suggest topics", "YouTube package")) else "")
 import re
 SEEN = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"Navy","url":"https://navy.mil/x"}]'}]}})
 G = lambda **k: {"type": "none", "title": "", "items": [], "active": -1, "start": 0, "end": 0, "unit": "", **k}
@@ -70,6 +70,15 @@ I = lambda t, v=0, sub="", c="": {"text": t, "value": v, "sub": sub, "color": c}
 if text.startswith("Suggest topics"):
     print(SEEN); T = lambda n, u: {"title": n, "angle": "Про що", "facts": ["1968"], "written": "Пишуть", "format": "origin", "picture": "all3d", "sources": [{"title": "Navy", "url": u}]}
     out = {"topics": [T("Перша тема" if "Перша тема" not in text else "Друга тема", "https://navy.mil/x"), T("Вигадана", "https://no.example/")]}
+elif text.startswith("YouTube package"):
+    print(SEEN); count("package"); assert len(images) == 1
+    n = len(re.findall(r"^\d+: (?:3D animation|photo|footage)", text, re.M)); assert n
+    C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", **k}
+    out = {"titles": [{"text": f"Titel <{i}>", "why": "чому"} for i in range(5)], "description": "Der <erste> Satz.", "tags": ["Schiff", "schiff", "a, b"] + ["langer Suchbegriff %d" % i for i in range(60)],
+           "hashtags": ["#Schiff", "See Fahrt", "1942"], "covers": [C(0), C(1, side="right", mark="circle"), C(999, x=7, text="")], "prompt": "A ship", "prompt_side": "left"}
+elif text.startswith("Judge these thumbnails"):
+    count("judge"); assert len(images) == 4
+    out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}
 elif text.startswith("Plan a"):
     print(SEEN); count("outline")
     n = int(re.search(r"exactly (\d+) chapters", text).group(1))

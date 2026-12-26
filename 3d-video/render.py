@@ -2,6 +2,7 @@
 
 python render.py check  <папка>                       -> check.json, sheet-*.jpg
 python render.py frames <папка> <воркер> <воркерів>    -> frames/NNNNN.jpg
+python render.py cover  <папка>                       -> cover-N.jpg за списком cover.json
 python render.py doc    <папка> <воркер> <воркерів>    -> segs/*.mp4 за списком doc.json
 У папці мають бути scene.js і timeline.json.
 """
@@ -36,7 +37,7 @@ class Files(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = unquote(self.path.split("?")[0]).lstrip("/")
-        own = name in ("scene.js", "hero.js") or name.startswith(("media/", "segs/"))
+        own = name in ("scene.js", "hero.js") or name.startswith(("media/", "segs/", "covers/"))
         f = (self.folder / name if own else KIT / name).resolve()
         ok = f.is_file() and (self.folder.resolve() if own else KIT) in f.parents
         body = f.read_bytes() if ok else b""
@@ -217,9 +218,27 @@ def doc(folder, worker, workers):
         page.close()
 
 
+def cover(folder):
+    """Обкладинки: спершу чисті кадри зі сцен, потім напис і світло поверх них."""
+    folder = Path(folder)
+    job = json.loads((folder / "cover.json").read_text(encoding="utf-8"))
+    for s in job["scenes"]:
+        stage = Stage(s["folder"])
+        for t, name in s["frames"]:
+            (folder / "covers" / name).write_bytes(base64.b64decode(stage.page.evaluate("t => window.cleanAt(t)", t).split(",")[1]))
+        stage.close()
+    page = Page(folder, "cover.html")
+    for c in job["covers"]:
+        data = page.page.evaluate("s => window.cover(s)", {**c, "width": job["width"], "height": job["height"]})
+        part = folder / (c["out"] + ".part")
+        part.write_bytes(base64.b64decode(data.split(",")[1]))
+        os.replace(part, folder / c["out"])
+    page.close()
+
+
 if __name__ == "__main__":
     try:
-        check(sys.argv[2]) if sys.argv[1] == "check" else {"frames": frames, "doc": doc}[sys.argv[1]](sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        {"check": check, "cover": cover}[sys.argv[1]](sys.argv[2]) if sys.argv[1] in ("check", "cover") else {"frames": frames, "doc": doc}[sys.argv[1]](sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
     except Exception as e:
         print(error_text(e), file=sys.stderr)
         sys.exit(1)

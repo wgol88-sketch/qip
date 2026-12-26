@@ -46,6 +46,9 @@
   .script { max-width:72ch; margin-bottom:26px; } .script h3 { font-size:13px; margin:18px 0 4px; } .script ul { margin:0; padding-left:18px; }
   .script .body { font-size:16px; line-height:1.6; white-space:pre-wrap; }
   .titles { display:flex; flex-direction:column; gap:6px; align-items:flex-start; } .titles button { text-align:left; font-size:14px; } .titles .on { border-color:var(--accent); }
+  .yt { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:26px; display:grid; gap:18px; } .yt h2 { margin:0; font-size:17px; } .yt h3 { margin:0; font-size:13px; }
+  .yt > * { min-width:0; } .yt .line { flex-wrap:wrap; } .yt li.line { flex-wrap:nowrap; } .yt pre { overflow-wrap:anywhere; } .yt .line { display:flex; gap:10px; align-items:center; justify-content:space-between; } .yt .ghost { flex:none; } .yt ol { margin:0; padding:0; list-style:none; display:grid; gap:8px; } .yt pre { margin:0; font:inherit; font-size:13px; color:var(--text); max-height:220px; }
+  .covers { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:16px; } .covers img { width:100%; border-radius:8px; display:block; cursor:zoom-in; aspect-ratio:var(--ar); object-fit:cover; background:#000; } .covers > div { display:grid; gap:8px; align-content:start; } .covers .line { justify-content:flex-start; flex-wrap:wrap; }
   hr { border:0; border-top:1px solid var(--line); width:100%; margin:2px 0; }
   a { color:var(--accent); }
   .projects { display:flex; flex-direction:column; gap:4px; }
@@ -241,6 +244,36 @@ async function loadProjects() {
   for (const p of list) { const b = document.createElement("button"); b.textContent = (p.video ? "" : "◌ ") + p.title; b.title = p.title; b.className = project?.id === p.id ? "on" : ""; b.onclick = () => open(p.id); $("projects").append(b); }
 }
 async function open(id) { closed = null; project = await api("project?id=" + id); render(); loadProjects(); }
+async function copy(text, b) {
+  let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch { const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); ok = document.execCommand("copy"); t.remove(); }
+  const was = b.dataset.was ||= b.textContent; b.textContent = ok ? "Скопійовано" : "Не вдалося"; setTimeout(() => b.textContent = was, 1500);
+}
+// Матеріали для YouTube: усе копіюється кнопкою, напис на обкладинці можна змінити
+function youtube(p) {
+  if (!p.video || p.dirty) return ""; const s = p.seo, dis = polling ? "disabled" : "";
+  if (!s) return `<section class="yt"><div class="line"><div><h2>Для YouTube</h2><span class="hint">Назви, опис, теги, хештеги й три обкладинки. Займе кілька хвилин.</span></div><button class="btn" id="ytMake" ${dis}>Підготувати для YouTube</button></div></section>`;
+  const colors = { yellow:"жовтий", red:"червоний", orange:"помаранчевий", cyan:"блакитний" };
+  return `<section class="yt"><div class="line"><h2>Для YouTube</h2><button class="ghost" id="ytMake" ${dis}>Придумати заново</button></div>
+    <div><h3>Обкладинки</h3></div><div class="covers">${s.covers.map((c, i) => `<div><img src="${media(c.file, s.built)}" alt="Обкладинка ${i + 1}: ${esc(c.text)}"><span class="hint">${esc(c.idea)}</span>
+      <input type="text" value="${esc(c.text)}" data-ctext="${i}" aria-label="Напис на обкладинці ${i + 1}" maxlength="60" ${dis}>
+      <div class="line"><button class="ghost" data-cdraw="${i}" ${dis}>Змінити напис</button><button class="ghost" data-cside="${i}" ${dis}>Текст ${c.side === "left" ? "праворуч" : "ліворуч"}</button><select data-ccolor="${i}" aria-label="Колір слова" style="width:auto" ${dis}>${Object.entries(colors).map(([k, v]) => `<option value="${k}" ${k === c.color ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")}</div>
+    <div class="line" style="align-items:flex-start"><div><h3>Обкладинка з Nano Banana</h3><span class="hint">Скопіюйте запит, вставте в Gemini, збережіть картинку й завантажте сюди. Напис програма додасть сама.</span></div><div class="line"><button class="ghost" data-copy="prompt">Копіювати запит</button><button class="ghost" id="ytOwn" ${dis}>Завантажити картинку</button><input type="file" id="ytFile" accept=".jpg,.jpeg,.png,.webp" hidden></div></div>
+    <div><h3 style="margin-bottom:8px">Назва</h3><ol>${s.titles.map((t, i) => `<li class="line"><div>${esc(t.text)}<br><span class="hint">${t.text.length} знаків · ${esc(t.why)}</span></div><button class="ghost" data-title-copy="${i}">Копіювати</button></li>`).join("")}</ol></div>
+    <div><div class="line"><h3>Опис</h3><button class="ghost" data-copy="about">Копіювати</button></div><pre>${esc(s.about)}</pre></div>
+    <div><div class="line"><h3>Теги</h3><button class="ghost" data-copy="tags">Копіювати</button></div><pre>${esc(s.tags.join(", "))}</pre></div>
+    <div><div class="line"><h3>Хештеги (вже є в описі)</h3><button class="ghost" data-copy="hashtags">Копіювати</button></div><pre>${esc(s.hashtags.join(" "))}</pre></div></section>`;
+}
+function bindYoutube(p) {
+  const s = p.seo, redraw = (i, more) => run(() => api("cover", { id:p.id, cover:i, ...more })), all = q => $("view").querySelectorAll(q);
+  if ($("ytMake")) $("ytMake").onclick = async () => { if (await ready()) run(() => api("package", { id:p.id })); }; if (!s || !$("ytOwn")) return;
+  const text = { prompt:s.prompt, about:s.about, tags:s.tags.join(", "), hashtags:s.hashtags.join(" ") };
+  all("[data-copy]").forEach(b => b.onclick = () => copy(text[b.dataset.copy], b)); all("[data-title-copy]").forEach(b => b.onclick = () => copy(s.titles[b.dataset.titleCopy].text, b));
+  all(".covers img").forEach(i => i.onclick = () => { $("bigImg").src = i.src; $("mBig").classList.add("on"); });
+  const words = i => $("view").querySelector(`[data-ctext="${i}"]`).value;
+  all("[data-cdraw]").forEach(b => b.onclick = () => redraw(+b.dataset.cdraw, { text:words(b.dataset.cdraw) })); all("[data-ctext]").forEach(t => t.onkeydown = e => { if (e.key === "Enter") redraw(+t.dataset.ctext, { text:t.value }); });
+  all("[data-cside]").forEach(b => b.onclick = () => redraw(+b.dataset.cside, { text:words(b.dataset.cside), side:s.covers[b.dataset.cside].side === "left" ? "right" : "left" })); all("[data-ccolor]").forEach(b => b.onchange = () => redraw(+b.dataset.ccolor, { text:words(b.dataset.ccolor), color:b.value }));
+  $("ytOwn").onclick = () => $("ytFile").click(); $("ytFile").onchange = () => { const f = $("ytFile").files[0]; if (f) run(async () => api("cover", { id:p.id, file:await upload(f) })); };
+}
 function renderDoc() {
   const p = project, clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`, wish = $("wish")?.value || "";
   const pic = s => s.insert ? (s.still ? `<img class="pic" src="/api/file?id=${s.insert}&name=${s.still}&v=${p.built || 0}" alt="3D-сцена" loading="lazy">` : '<div class="pic wait">3D-сцена</div>')
@@ -256,10 +289,11 @@ function renderDoc() {
     ${!polling && p.ready && p.shots.some(s => !s.insert && !s.map && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">Claude звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
-    <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>
+    <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${youtube(p)}
     ${p.chapters.map((c, n) => { const list = p.shots.map((s, i) => [s, i]).filter(([s]) => s.ch === n); return `${c.title ? `<h3 class="chap">${c.start != null ? `<span>${clock(c.start)}</span>` : ""}${esc(c.title)}</h3>` : '<div style="height:14px"></div>'}
       <div class="scenes">${list.map(([s, i]) => `<div class="scene ${s.weak ? "weak" : ""}">${pic(s)}<div class="b"><p>${esc(s.text)}</p><span class="hint">${clock(s.start)}${s.insert ? ' · <span class="tag">3D</span>' : ""}${s.graphic ? " · " + names[s.graphic] : ""}${s.weak ? " · <b>перевірте фото</b>" : ""}</span>
       ${s.insert || !("media" in s) || !s.media && !s.options.length && !p.ready ? "" : `<button class="ghost" data-shot="${i}">Замінити</button>`}</div></div>`).join("")}</div>`; }).join("")}`;
+  bindYoutube(p);
   if ($("wScene") && threes.some(s => s.insert === scene)) $("wScene").value = scene;
   if ($("wish")) { $("wish").value = wish; $("change").onclick = async () => { if (await ready()) run(() => api("change", { id:$("wScene")?.value || three.insert, wish:$("wish").value }), () => { $("wish").value = ""; }); }; }
   if ($("resume")) $("resume").onclick = async () => { if (await ready()) run(() => api("resume", { id:p.id })); };
@@ -290,8 +324,9 @@ function render() {
       <button class="btn" id="change">Змінити</button></div>` : ""}
     ${p.undo && p.video ? '<button class="ghost" id="undo">Повернути попередній варіант</button>' : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>
-    ${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>
+    ${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${youtube(p)}
     <div class="scenes">${p.stills.map((s, i) => `<div class="scene shot"><img class="pic" src="${media(s, p.looked)}" alt="Сцена ${i + 1}"><div class="b"><p>${esc(p.lines?.[i]?.text)}</p><span class="hint">Сцена ${i + 1} · ${Math.round(p.lines?.[i]?.length || 0)} с</span></div></div>`).join("")}</div>`;
+  bindYoutube(p);
   if ($("wish")) { $("wish").value = wish; $("wShot").value = shot; $("change").onclick = async () => { if (await ready()) run(() => api("change", { id:p.id, wish:$("wish").value, shot:$("wShot").value === "" ? null : +$("wShot").value }), () => { $("wish").value = ""; }); }; }
   if ($("resume")) $("resume").onclick = async () => { if (await ready()) run(() => api("resume", { id:p.id })); };
   if ($("undo")) $("undo").onclick = () => run(() => api("undo", { id:p.id }));
@@ -312,6 +347,7 @@ async function poll() {
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
     document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
+    document.querySelectorAll("#ytMake, #ytOwn, .covers button, .covers input, .covers select").forEach(b => b.disabled = j.running);
     if (!j.running) {
       polling = false; const f = after; after = null;
       if (j.project && closed !== j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();
