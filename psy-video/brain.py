@@ -1,0 +1,303 @@
+"""Claude через Claude Code: запити, хуманайзер, перевірка фактів і код 3D-сцени.
+
+Програма запускає команду `claude`, у яку ви вже ввійшли своїм акаунтом. Ключі не потрібні.
+"""
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+from style import numbers, robotic
+
+KIT = Path(__file__).resolve().parent / "kit"
+MODELS = {"opus": "Opus: найкращі сцени", "sonnet": "Sonnet: швидше й економніше"}
+MAX_REPAIRS = 3   # спроб полагодити код, який не запускається
+MAX_REVIEWS = 2   # переглядів власних кадрів
+
+
+class BrainError(Exception):
+    pass
+
+
+def text_(d="", **kw):
+    return {"type": "string", **({"description": d} if d else {}), **kw}
+
+
+def list_(item):
+    return {"type": "array", "items": item}
+
+
+def obj(**props):
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def find_claude():
+    """Програма, запущена з Finder, не бачить PATH термінала, тому шукаємо і в типових місцях."""
+    home = Path.home()
+    for c in (os.environ.get("PSY_CLAUDE"), shutil.which("claude"), home / ".local/bin/claude", home / ".claude/local/claude",
+              "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
+        if c and Path(c).is_file():
+            return str(c)
+    return None
+
+
+def plain_env():
+    env = dict(os.environ)
+    if "darwin" in os.uname().sysname.lower():
+        # інакше запити йшли б за окрему плату через API, а не через підписку
+        env.pop("ANTHROPIC_API_KEY", None)
+    env["PATH"] = os.pathsep.join([env.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/bin")])
+    env.pop("CLAUDECODE", None)
+    return env
+
+
+class Brain:
+    """log(text) повідомляє про перебіг; stopped() -> bool перериває роботу."""
+
+    def __init__(self, model, log, stopped, workdir):
+        self.model = model if model in MODELS else "opus"
+        self.log, self.stopped, self.workdir = log, stopped, Path(workdir)
+        self.tokens = 0
+
+    def ask(self, system, prompt, schema=None, images=(), search=False, timeout=1500, model=None):
+        exe = find_claude()
+        if not exe:
+            raise BrainError("Не знайдено Claude Code. Встановіть його та увійдіть у свій акаунт: інструкція у вікні «Claude».")
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        cmd = [exe, "-p", "--model", model or self.model, "--system-prompt", system, "--no-session-persistence", "--safe-mode", "--strict-mcp-config",
+               "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "WebSearch" if search else ""]
+        if search:
+            cmd += ["--allowedTools", "WebSearch"]
+        if schema:
+            cmd += ["--json-schema", json.dumps(schema)]
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(Path(i).read_bytes()).decode()}} for i in images]
+        message = {"type": "user", "message": {"role": "user", "content": content + [{"type": "text", "text": prompt}]}}
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                cwd=self.workdir, env=plain_env())
+        done, state, errors = threading.Event(), {"why": None}, []
+
+        def watch():
+            waited = 0.0
+            while not done.wait(.5):
+                waited += .5
+                if self.stopped() or waited > timeout:
+                    state["why"] = "stop" if self.stopped() else "timeout"
+                    proc.kill()
+                    return
+
+        threading.Thread(target=watch, daemon=True).start()
+        threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True).start()
+        result, urls = None, []
+        try:
+            try:
+                proc.stdin.write(json.dumps(message) + "\n")
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("type") == "result":
+                    result = event
+                elif event.get("type") == "user":
+                    urls += re.findall(r'"url":\s*"(https?://[^"]+)"', json.dumps(event).replace('\\"', '"'))
+            proc.wait()
+        finally:
+            done.set()
+        if state["why"] == "stop":
+            raise BrainError("Зупинено.")
+        if state["why"] == "timeout":
+            raise BrainError("Claude не відповів вчасно. Натисніть «Продовжити».")
+        if not result or result.get("is_error"):
+            raise BrainError(self.explain(str((result or {}).get("result") or "") or "".join(errors[-5:])))
+        usage = result.get("usage") or {}
+        self.tokens += usage.get("output_tokens", 0)
+        out = result.get("structured_output") if schema else result.get("result")
+        if not out:
+            raise BrainError("Claude повернув порожню відповідь. Натисніть «Продовжити».")
+        return (out, list(dict.fromkeys(urls))) if search else out
+
+    @staticmethod
+    def explain(msg):
+        low = msg.lower()
+        if "login" in low or "authenticat" in low or "oauth" in low or "401" in low:
+            return "Claude Code не ввійшов в акаунт. Відкрийте вікно «Claude» і натисніть «Увійти»."
+        if "limit" in low:
+            return f"Ліміт підписки Claude вичерпано. Зроблене збережено: натисніть «Продовжити», коли ліміт відновиться.\n{msg[:300]}"
+        return f"Помилка Claude Code: {msg[:500] or 'невідома'}"
+
+    @staticmethod
+    def real_sources(listed, seen):
+        """Лишає тільки сторінки, які справді були в результатах пошуку."""
+        known = {u.rstrip("/") for u in seen}
+        return [s for s in listed if s["url"].startswith("http") and (not known or s["url"].rstrip("/") in known)]
+
+    def humanize(self, writer, text, lang, words, facts, rounds=2):
+        """Повертає (текст, скільки було зауважень, що лишилося)."""
+        before = robotic(text, lang)
+        for _ in range(rounds):
+            issues = robotic(text, lang)
+            found = "\n".join("- " + i for i in issues) or "- none found automatically; judge by ear"
+            new = self.ask(writer, f"""Edit this narration so it sounds like one particular person telling a story aloud, not like generated text.
+Problems found:
+{found}
+
+Keep every fact, name, number and the order of events. Add no new facts.
+Mix short and longer sentences the way speech does. Prefer plain verbs and concrete nouns. Remove filler, slogans,
+rhetorical "not X but Y", neat groups of three, and anything a narrator would stumble over. Do not add fake slang or errors.
+Length: about {words} words.
+
+Narration:
+{text}""", obj(script=text_("the edited narration")))["script"].strip()
+            extra = numbers(new) - numbers(text) - numbers(facts)
+            if extra:
+                self.log(f"⚠️ Хуманайзер додав числа, яких не було ({', '.join(sorted(extra))}). Лишаю попередній варіант.")
+                break
+            if len(robotic(new, lang)) <= len(issues):
+                text = new
+            if not robotic(text, lang):
+                break
+        return text, len(before), robotic(text, lang)
+
+    def verify(self, text, facts):
+        """Звіряє текст із фактами. Повертає (текст після правок, зауваження)."""
+        check = self.ask("You are a strict fact checker.", f"""Compare the narration with the research notes. List every checkable claim that the notes do not support or that they contradict.
+Ignore opinions and obvious general knowledge. If a claim is wrong or unsupported and a small edit fixes it, give the corrected full narration in `fixed`, changing nothing else; otherwise repeat the narration there.
+
+Research notes:
+{facts}
+
+Narration:
+{text}""", obj(claims=list_(obj(claim=text_("exact words from the narration"), problem=text_("short explanation in Ukrainian"), fixed=text_("the new wording, or empty if it could not be fixed"))),
+               fixed=text_("the full narration after fixes")))
+        checks = check["claims"]
+        if checks and check["fixed"].strip() and not numbers(check["fixed"]) - numbers(text) - numbers(facts):
+            text = check["fixed"].strip()
+        else:
+            for c in checks:
+                c["fixed"] = ""
+        return text, checks
+
+    # ---------- 3D-сцена ----------
+    def system(self):
+        return ("You are the animation director and three.js programmer of a warm, funny psychology channel. You act with small clay people and turn feelings into physical things.\n\n"
+                + (KIT / "API.md").read_text(encoding="utf-8") + "\n\n# A complete example\n\n```js\n" + (KIT / "example.js").read_text(encoding="utf-8") + "```\n")
+
+    @staticmethod
+    def brief(lines, language, aspect, facts, note):
+        script = "\n".join(f"shots[{i}] ({l['length']:.1f}s): {l['text']}" for i, l in enumerate(lines))
+        return f"""Narration, one shot per line, {len(lines)} shots exactly:
+{script}
+
+Frame: {aspect}. On-screen words in {language}. {'Subjects must be readable in a narrow vertical frame.' if aspect == '9:16' else ''}
+{f'Author wishes: {note}' if note else ''}
+Facts behind the narration:
+{facts or 'none given; keep to what the narration says'}"""
+
+    def write_scene(self, brief, check, stage, keep, code=None, reviews=MAX_REVIEWS):
+        """check(code) -> {error, issues, sheets:[Path]}. keep(code, result) зберігає кожен робочий варіант."""
+        if not code:
+            stage("Claude будує 3D-сцену")
+            code = self.code(self.ask(self.system(), brief + """
+
+First choose the one physical metaphor for this stretch and how it changes from line to line. Decide who is on stage, what they feel in each line and what happens to them. With the sound off, the pictures alone must tell it.
+Then write the module.
+Answer with one ```js code block containing the complete module and nothing else."""))
+        return self.polish(brief, code, check, stage, keep, reviews)
+
+    @staticmethod
+    def code(answer):
+        blocks = re.findall(r"```(?:js|javascript)?\s*\n(.*?)```", answer, re.S)
+        code = max(blocks, key=len) if blocks else answer
+        if "export default" not in code:
+            raise BrainError("Claude не повернув код сцени. Натисніть «Продовжити».")
+        return code.strip() + "\n"
+
+    def edit(self, brief, code, task, images=()):
+        """Точкові правки: old -> new. Повертає (код, зауваження, чи все добре)."""
+        numbered = f"{brief}\n\nCurrent module:\n```js\n{code}```\n\n{task}\n\nReturn `edits`: each `old` is copied exactly from the module and occurs there once; `new` replaces it."
+        schema = obj(notes=list_(text_("one problem you saw and fixed, short, in Ukrainian")), good=dict(type="boolean", description="true if the video is ready and needs no edits"),
+                     edits=list_(obj(old=text_(), new=text_())))
+        out = self.ask(self.system(), numbered, schema, images)
+        missed = 0
+        for e in out["edits"]:
+            if e["old"] and code.count(e["old"]) == 1:
+                code = code.replace(e["old"], e["new"])
+            else:
+                missed += 1
+        if missed:
+            self.log(f"Правок не вдалося застосувати: {missed}.")
+        return code, out["notes"], out["good"] and not out["edits"]
+
+    def polish(self, brief, code, check, stage, keep, reviews=MAX_REVIEWS):
+        best, repairs, looked = None, 0, 0
+        while True:
+            stage("Перевіряю кадри")
+            res = check(code)
+            if res["error"]:
+                if repairs >= MAX_REPAIRS:
+                    if best:
+                        self.log("⚠️ Остання правка зламала сцену. Лишаю попередній робочий варіант.")
+                        return best
+                    raise BrainError(f"Сцена не запускається після {repairs} виправлень: {res['error'][:300]}")
+                repairs += 1
+                stage(f"Claude виправляє помилку в сцені ({repairs})")
+                code = self.edit(brief, code, f"The module fails with this error:\n{res['error']}\nFind the cause and fix it everywhere it occurs.")[0]
+                continue
+            best = code
+            keep(code, res)
+            if looked >= reviews:
+                return best
+            looked += 1
+            stage(f"Claude дивиться на свої кадри ({looked} з {reviews})")
+            issues = "\n".join("- " + i for i in res["issues"][:40]) or "- none"
+            try:
+                code, notes, good = self.edit(brief, code, f"""The images are contact sheets of the rendered video: three moments of every shot, labelled above each frame.
+Automatic checks found:
+{issues}
+
+Judge it as a demanding director. For each shot: does the picture show what the line says, at the moment it says it? Is the feeling readable on a face that is large and seen from the front? Do bodies touch the floor and seats, do hands and props not pass through heads?
+Would a viewer who knows nothing understand each step, even with the sound off? If two things happen at once, a cause is not seen before its effect, or the acting part is small, simplify that shot and move closer.
+Is the subject large and unobstructed? Do on-screen words cover a face or a key prop? Is anything empty, floating, cropped, or the same as the shot before?
+Fix the real problems, the most serious first. Do not polish what already works.""", res["sheets"])
+            except BrainError as e:
+                if self.stopped():
+                    raise
+                self.log(f"⚠️ Перегляд кадрів перервано, лишаю робочий варіант. {e}")
+                return best
+            for n in notes[:8]:
+                self.log("🔧 " + n)
+            if good or code == best:
+                return best
+
+    def change(self, brief, code, wish, check, stage, keep, sheets):
+        stage("Claude вносить ваші правки")
+        new, notes, _ = self.edit(brief, code, f"The images show the current video. The author asks for this change:\n{wish}\n\nMake exactly this change and whatever it requires. Keep the rest as it is.", sheets)
+        for n in notes[:8]:
+            self.log("🔧 " + n)
+        if new == code:
+            raise BrainError("Claude не змінив сцену. Опишіть правку інакше.")
+        return self.polish(brief, new, check, stage, keep, reviews=1)
+
+    def localize(self, code, language, lines):
+        """Перекладає лише написи в готовій сцені; рух, предмети й камера лишаються."""
+        said = "\n".join(f"shots[{i}]: {l['text']}" for i, l in enumerate(lines))
+        out = self.ask("You translate on-screen words of an animation. You change nothing else.", f"""The narration of this module is now in {language}:
+{said}
+
+Module:
+```js
+{code}```
+
+Return `edits` that translate every on-screen string (title, plate, big, labels text, text passed to K.sign and weight) into {language}, 1-4 words each, matching the new narration. `old` is copied exactly from the module and occurs there once: include neighbouring characters when needed. Leave names of people, props, parts and looks alone.""",
+                       obj(edits=list_(obj(old=text_(), new=text_()))))
+        for e in out["edits"]:
+            if e["old"] and code.count(e["old"]) == 1:
+                code = code.replace(e["old"], e["new"])
+        return code

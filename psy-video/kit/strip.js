@@ -1,0 +1,2 @@
+// Смужка прогресу для списків питань: спільна для 3D, відео й фото
+window.strip = (g, W, U, p) => { if (!p) return; const gap = 8 * U, x0 = 40 * U, w = (W - 2 * x0 - gap * (p.of - 1)) / p.of; g.save(); for (let i = 0; i < p.of; i++) { g.globalAlpha = i <= p.n ? 1 : .35; g.fillStyle = i === p.n ? '#ffd54a' : '#ffffff'; g.beginPath(); g.roundRect(x0 + i * (w + gap), 22 * U, w, 10 * U, 5 * U); g.fill(); } g.restore(); };

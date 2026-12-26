@@ -1,0 +1,485 @@
+"""Чому?: проєкти, голоси, фонові завдання, 3D-сцени й рендер."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from brain import MODELS, Brain  # noqa: F401
+from style import join_abbr
+from docstudio import DocMixin
+from sound import write_bed
+from tts_worker import RATE
+
+BASE_DIR = Path(__file__).resolve().parent
+VIDEO_DIR = Path(os.environ.get("PSY_HOME", Path.home() / "Movies" / "Chomu"))
+# голоси спільні з програмою «Відео з тексту»
+VOICES = Path(os.environ.get("PSY_VOICES", Path.home() / "Movies" / "VideoStudio" / "voices"))
+FPS = 30
+WORKERS = int(os.environ.get("PSY_WORKERS", 3))
+SIZES = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
+LANGS = {
+    "es": ("Español", "spanish"), "de": ("Deutsch", "german"), "en": ("English", "english"), "fr": ("Français", "french"),
+    "it": ("Italiano", "italian"), "pt": ("Português", "portuguese"), "ru": ("Русский", "russian"), "uk": ("Українська", None),
+}
+SAMPLES = {
+    "es": "Estás en una reunión y alguien bosteza. Cinco segundos después, bostezas tú. ¿Por qué?",
+    "de": "Du sitzt in einer Besprechung und jemand gähnt. Fünf Sekunden später gähnst du auch. Warum?",
+    "en": "You are in a meeting and somebody yawns. Five seconds later, you yawn too. Why?",
+    "fr": "Tu es en réunion et quelqu'un bâille. Cinq secondes plus tard, tu bâilles aussi. Pourquoi ?",
+    "it": "Sei in riunione e qualcuno sbadiglia. Cinque secondi dopo sbadigli anche tu. Perché?",
+    "pt": "Você está numa reunião e alguém boceja. Cinco segundos depois, você boceja também. Por quê?",
+    "ru": "Ты на совещании, и кто-то зевает. Через пять секунд зеваешь и ты. Почему?",
+    "uk": "Ти на нараді, і хтось позіхає. За п'ять секунд позіхаєш і ти. Чому?",
+}
+PRESETS = [
+    {"id": "preset:Ryan", "name": "Ryan", "kind": "preset", "speaker": "Ryan", "about": "чоловічий, енергійний"},
+    {"id": "preset:Aiden", "name": "Aiden", "kind": "preset", "speaker": "Aiden", "about": "чоловічий, світлий, американський"},
+    {"id": "preset:Eric", "name": "Eric", "kind": "preset", "speaker": "Eric", "about": "чоловічий, жвавий, трохи хрипкий"},
+    {"id": "preset:Dylan", "name": "Dylan", "kind": "preset", "speaker": "Dylan", "about": "чоловічий, молодий, природний"},
+    {"id": "preset:Uncle_Fu", "name": "Uncle Fu", "kind": "preset", "speaker": "Uncle_Fu", "about": "чоловічий, зрілий, низький"},
+    {"id": "preset:Vivian", "name": "Vivian", "kind": "preset", "speaker": "Vivian", "about": "жіночий, яскравий, молодий"},
+    {"id": "preset:Serena", "name": "Serena", "kind": "preset", "speaker": "Serena", "about": "жіночий, теплий, м'який"},
+    {"id": "say:Lesya", "name": "Lesya: українська, системний голос macOS", "kind": "say", "speaker": "Lesya"},
+]
+
+class VideoError(Exception):
+    pass
+
+
+def split_sentences(text):
+    text = re.sub(r"\s+", " ", text).strip()
+    parts = re.split(r"(?<=[.!?…])[\"»”')\]]*\s+(?=[\"«“'(\[¿¡]*[A-ZА-ЯЁЇІЄҐÀ-ÖØ-Þ0-9])", text)
+    return join_abbr([p.strip() for p in parts if re.search(r"\w", p)])
+
+
+def ffmpeg_exe():
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        exe = shutil.which("ffmpeg")
+        if not exe:
+            raise VideoError("Не знайдено ffmpeg. Запустіть програму через «Чому.command».")
+        return exe
+
+
+def ffmpeg(*args):
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise VideoError("ffmpeg: " + r.stderr.strip()[-600:])
+
+
+def caption_groups(words, most=4, chars=20):
+    groups, cur = [], []
+    for w in words:
+        if cur and (len(cur) >= most or len(" ".join(x["w"] for x in cur + [w])) > chars
+                    or re.search(r"[.!?…,;:]$", cur[-1]["w"]) or w["s"] - cur[-1]["e"] > 0.6):
+            groups.append(cur)
+            cur = []
+        cur.append(w)
+    return groups + ([cur] if cur else [])
+
+
+def srt_time(t):
+    ms = int(round(t * 1000))
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+
+
+class Studio(DocMixin):
+    prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
+
+    def __init__(self):
+        self.load_pace()
+        self.job = {"running": False, "project": None, "stage": "", "done": 0, "total": 0, "log": [], "error": ""}
+        self.lock = threading.RLock()
+        self.cancelled = threading.Event()
+        self.proc, self.pool = None, []
+
+    def brain(self, model):
+        return Brain(model, self.log, self.cancelled.is_set, VIDEO_DIR / "tmp" / "claude")
+
+    # --- файли проєктів
+    def dir(self, pid):
+        if not re.fullmatch(r"[0-9a-f-]{8,40}", pid or ""):
+            raise VideoError("Невідомий проєкт.")
+        return VIDEO_DIR / "projects" / pid
+
+    def load(self, pid):
+        f = self.dir(pid) / "project.json"
+        if not f.exists():
+            raise VideoError("Проєкт не знайдено.")
+        return json.loads(f.read_text(encoding="utf-8"))
+
+    def save(self, p):
+        with self.lock:
+            d = self.dir(p["id"])
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / "project.tmp"
+            tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(d / "project.json")
+
+    def projects(self):
+        out = []
+        for f in (VIDEO_DIR / "projects").glob("*/project.json"):
+            try:
+                p = json.loads(f.read_text(encoding="utf-8"))
+                if p.get("parent"):
+                    continue
+                out.append({k: p.get(k) for k in ("id", "title", "created", "video", "aspect")})
+            except Exception:
+                continue
+        return sorted(out, key=lambda p: p["created"] or 0, reverse=True)
+
+    # --- голоси
+    def voices(self):
+        own = []
+        for f in (VOICES).glob("*/voice.json"):
+            try:
+                own.append(json.loads(f.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+        return sorted(own, key=lambda v: v["name"]) + PRESETS
+
+    def voice(self, vid):
+        v = next((v for v in self.voices() if v["id"] == vid), None)
+        if not v:
+            raise VideoError("Оберіть голос.")
+        return v
+
+    def save_voice(self, name, lang, text, wav):
+        vid = uuid.uuid4().hex[:12]
+        d = VOICES / vid
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy(wav, d / "ref.wav")
+        v = {"id": vid, "name": name.strip()[:60] or "Мій голос", "kind": "clone", "lang": lang,
+             "ref_audio": str(d / "ref.wav"), "ref_text": text}
+        (d / "voice.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
+        return v
+
+    # --- фонові завдання
+    def log(self, text):
+        self.job["log"] = (self.job["log"] + [time.strftime("%H:%M:%S ") + text])[-200:]
+
+    def stage(self, text, done=0, total=0):
+        if self.cancelled.is_set():
+            raise VideoError("Зупинено.")
+        self.job.update(stage=self.prefix + text if text else text, done=done, total=total)
+
+    def start(self, project, fn, *args):
+        with self.lock:
+            if self.job["running"]:
+                raise VideoError("Зачекайте: ще виконується попереднє завдання.")
+            self.cancelled.clear()
+            self.job = {"running": True, "project": project, "stage": "Починаю…", "done": 0, "total": 0,
+                        "log": [], "error": "", "result": None}
+
+        def run():
+            try:
+                self.job["result"] = fn(*args)
+                self.job["stage"] = "Готово"
+            except Exception as e:
+                self.job["error"] = str(e) or type(e).__name__
+                self.log("❌ " + self.job["error"])
+            finally:
+                self.job["running"] = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def stop(self):
+        self.cancelled.set()
+        for x in [self.proc, *self.pool]:
+            if x and x.poll() is None:
+                x.terminate()
+
+    def worker(self, task, stage):
+        """Запускає tts_worker.py і повертає його результат."""
+        work = VIDEO_DIR / "tmp"
+        work.mkdir(parents=True, exist_ok=True)
+        jf, ef = work / f"{uuid.uuid4().hex}.json", work / f"{uuid.uuid4().hex}.log"
+        jf.write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
+        self.stage(stage)
+        result = error = None
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
+               "PATH": str(Path(ffmpeg_exe()).parent) + os.pathsep + os.environ.get("PATH", "")}
+        try:
+            with open(ef, "w", encoding="utf-8") as err:
+                self.proc = subprocess.Popen([sys.executable, str(BASE_DIR / "tts_worker.py"), str(jf)], env=env,
+                                             stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8")
+                for line in self.proc.stdout:
+                    if not line.startswith("@@"):
+                        continue
+                    m = json.loads(line[2:])
+                    if m["type"] == "log":
+                        self.log(m["text"])
+                    elif m["type"] == "progress":
+                        self.job.update(stage=stage, done=m["done"], total=m["total"])
+                    elif m["type"] == "result":
+                        result = m
+                    elif m["type"] == "error":
+                        error = m["text"]
+                self.proc.wait()
+            if self.cancelled.is_set():
+                raise VideoError("Зупинено.")
+            if result is None:
+                raise VideoError("Озвучка: " + (error or ef.read_text(encoding="utf-8", errors="replace").strip()[-400:]
+                                                or "процес зупинився без пояснення."))
+            return result
+        finally:
+            jf.unlink(missing_ok=True)
+            ef.unlink(missing_ok=True)
+
+    def sample(self, vid, lang, style):
+        """Файл проби голосу. Інша мова або манера означає інший файл."""
+        v = self.voice(vid)
+        if lang not in SAMPLES or (v["kind"] == "say") != (lang == "uk"):
+            raise VideoError("Цей голос не говорить обраною мовою.")
+        style = (style or "").strip()[:300] if v["kind"] == "preset" else ""
+        name = hashlib.sha1(json.dumps([vid, lang, style, SAMPLES[lang]]).encode()).hexdigest()[:20]
+        return VIDEO_DIR / "samples" / f"{name}.wav", {**v, "style": style}
+
+    def samples_ready(self, lang, style):
+        return [v["id"] for v in self.voices() if (v["kind"] == "say") == (lang == "uk") and self.sample(v["id"], lang, style)[0].exists()]
+
+    def make_samples(self, ids, lang, style):
+        todo = []
+        for vid in dict.fromkeys(ids):
+            f, v = self.sample(vid, lang, style)
+            if not f.exists():
+                todo.append({**v, "out": str(f)})
+        if todo:
+            (VIDEO_DIR / "samples").mkdir(parents=True, exist_ok=True)
+            self.worker({"mode": "samples", "voices": todo, "sample": SAMPLES[lang], "language": LANGS[lang][1]}, "Готую проби голосів")
+
+    def design_voice(self, description, lang):
+        if not LANGS[lang][1]:
+            raise VideoError("Qwen3-TTS не підтримує українську. Оберіть голос Lesya.")
+        out = VIDEO_DIR / "tmp" / "design.wav"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        self.worker({"mode": "design", "description": description, "sample": SAMPLES[lang],
+                     "language": LANGS[lang][1], "out": str(out)}, "Створюю голос")
+        return {"design": True, "lang": lang}
+
+    def clone_voice(self, upload, name, lang):
+        wav = VIDEO_DIR / "tmp" / f"{uuid.uuid4().hex}.wav"
+        try:
+            ffmpeg("-i", upload, "-t", 20, "-ac", 1, "-ar", RATE, "-c:a", "pcm_s16le", wav)
+            text = self.worker({"mode": "transcribe", "audio": str(wav), "lang": lang}, "Слухаю зразок голосу")["text"]
+            if not text:
+                raise VideoError("У зразку не чути мовлення.")
+            self.log("Почув: " + text)
+            return {"voice": self.save_voice(name, lang, text, wav)}
+        finally:
+            wav.unlink(missing_ok=True)
+            Path(upload).unlink(missing_ok=True)
+
+    # --- голос
+    def speak(self, p, sentences, folder, label):
+        v = dict(p["voice"])
+        if v["kind"] != "say" and not LANGS[p["lang"]][1]:
+            raise VideoError("Qwen3-TTS не підтримує українську. Оберіть голос Lesya.")
+        v["style"] = p.get("voice_style", "")
+        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+
+    def timeline(self, p):
+        w, h = SIZES[p["aspect"]]
+        groups, caps = caption_groups(p["words"]) if p["captions"] else [], []
+        for i, g in enumerate(groups):
+            end = groups[i + 1][0]["s"] if i + 1 < len(groups) else p["duration"]
+            caps.append({"s": g[0]["s"], "e": min(end, g[-1]["e"] + 0.5), "words": g})
+        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps, "insert": not p.get("final"), "progress": p.get("progress")}
+
+    # --- 3D-сцена
+    def renderer(self, *args):
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        return subprocess.Popen([sys.executable, str(BASE_DIR / "render.py"), *map(str, args)], env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+
+    def scene(self, p, wish=None, shot=None):
+        d = self.dir(p["id"])
+        work = d / "work"
+        work.mkdir(exist_ok=True)
+        (work / "timeline.json").write_text(json.dumps(self.timeline(p), ensure_ascii=False), encoding="utf-8")
+        brain = self.brain(p["model"])
+
+        def check(code):
+            (work / "scene.js").write_text(code, encoding="utf-8")
+            (work / "check.json").unlink(missing_ok=True)
+            self.proc = self.renderer("check", work)
+            try:
+                _, err = self.proc.communicate(timeout=240)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.communicate()
+                return {"error": "The scene is too heavy: preview frames took over 4 minutes. Use fewer objects and segments.", "issues": [], "sheets": []}
+            if self.cancelled.is_set():
+                raise VideoError("Зупинено.")
+            if not (work / "check.json").exists():
+                raise VideoError("Рендер: " + (err.strip()[-400:] or "процес зупинився без пояснення."))
+            res = json.loads((work / "check.json").read_text(encoding="utf-8"))
+            if res["error"]:
+                if "Google Chrome" in res["error"]:
+                    raise VideoError(res["error"])
+                self.log("Помилка в сцені: " + res["error"].splitlines()[0][:200])
+            res["sheets"] = [work / s for s in res["sheets"]]
+            return res
+
+        def keep(code, res):
+            (d / "scene.js").write_text(code, encoding="utf-8")
+            for f in work.glob("still-*.jpg"):
+                shutil.copy(f, d / f.name)
+            p["sounds"], p["issues"], p["looked"] = res["sounds"], res["issues"], time.time()
+            self.save(p)
+
+        brief = brain.brief(p["lines"], LANGS[p["lang"]][0], p["aspect"], p.get("facts", ""), p.get("notes", ""))
+        old = (d / "scene.js").read_text(encoding="utf-8") if (d / "scene.js").exists() else None
+        if wish:
+            p["ready"] = True
+            sheets = check(old)["sheets"]
+            where = f"It concerns shots[{shot}]: «{p['lines'][shot]['text']}».\n" if shot is not None else ""
+            shutil.copy(d / "scene.js", d / "scene-before.js")
+            brain.change(brief, old, where + wish, check, self.stage, keep, sheets)
+        else:
+            brain.write_scene(brief, check, self.stage, keep, old, 0 if p.get("translated") else 2)
+            p["ready"] = True
+        p["tokens"] = p.get("tokens", 0) + brain.tokens
+        self.save(p)
+        shutil.rmtree(work, ignore_errors=True)
+
+    # --- рендер і монтаж
+    def workers(self, label, mode, folder, count, total):
+        """Кілька процесів рендера одразу. count() каже, скільки вже готово."""
+        n = max(1, min(WORKERS, os.cpu_count() or 1))
+        self.stage(label, count(), total)
+        self.pool = [self.renderer(mode, folder, i, n) for i in range(n)]
+        try:
+            while any(x.poll() is None for x in self.pool):
+                time.sleep(.5)
+                self.stage(label, count(), total)
+                if any(x.poll() for x in self.pool):
+                    break
+            bad = next((x for x in self.pool if x.poll()), None)
+            if bad:
+                raise VideoError("Рендер: " + (bad.stderr.read().strip()[-500:] or "процес зупинився без пояснення."))
+        finally:
+            for x in self.pool:
+                if x.poll() is None:
+                    x.terminate()
+                x.wait()
+        if count() < total:
+            raise VideoError(f"Рендер доробив не все: {count()} з {total}. Натисніть «Продовжити».")
+
+    def frames(self, p):
+        d = self.dir(p["id"])
+        frames, tl = d / "frames", json.dumps(self.timeline(p), ensure_ascii=False)
+        (d / "timeline.json").write_text(tl, encoding="utf-8")
+        kit = b"".join(f.read_bytes() for f in sorted((BASE_DIR / "kit").glob("*.js")))
+        key = hashlib.sha256((d / "scene.js").read_bytes() + tl.encode() + kit).hexdigest()
+        if not (frames / "key").exists() or (frames / "key").read_text() != key:
+            shutil.rmtree(frames, ignore_errors=True)
+            frames.mkdir()
+            (frames / "key").write_text(key)
+        total = round(p["duration"] * FPS)
+        self.workers("Рендерю кадри", "frames", d, lambda: len(list(frames.glob("*.jpg"))), total)
+        return frames, total
+
+    def soundtrack(self, p, sounds):
+        """Входи ffmpeg і фільтр: голос, фон, звуки. Відео має бути входом 0."""
+        d = self.dir(p["id"])
+        write_bed(d / "bed.wav", p["duration"], sounds, music=not p.get("music"))
+        inputs = ["-i", d / "voice.wav", "-i", d / "bed.wav"]
+        fc = ["[1:a]aresample=48000,asplit=2[a][key]"]
+        if p.get("music"):
+            inputs += ["-stream_loop", -1, "-i", d / p["music"]]
+            fc.append(f"[3:a]aresample=48000,volume=0.22,afade=t=out:st={max(0, p['duration'] - 1.5)}:d=1.5[own];[2:a][own]amix=inputs=2:duration=first:normalize=0[m0]")
+        else:
+            fc.append("[2:a]anull[m0]")
+        fc.append("[m0][key]sidechaincompress=threshold=0.04:ratio=3:attack=20:release=350[m]")
+        fc.append("[a][m]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a1]")
+        return inputs, ";".join(fc)
+
+    def subtitles(self, p, words):
+        (self.dir(p["id"]) / "subtitles.srt").write_text("\n".join(f"{i + 1}\n{srt_time(g[0]['s'])} --> {srt_time(g[-1]['e'])}\n{' '.join(w['w'] for w in g)}\n"
+                                                   for i, g in enumerate(caption_groups(words, 9, 48))), encoding="utf-8")
+
+    # --- дії
+    def run_all(self, p):
+        """Кожен крок зберігається, тому «Продовжити» починає з місця зупинки."""
+        return self.run_doc(p)
+
+    def start_script(self, body):
+        if not (body.get("topic") or "").strip():
+            raise VideoError("Напишіть тему.")
+        if body.get("lang") not in LANGS:
+            raise VideoError("Оберіть мову.")
+        self.start(None, self.write_long, {**body, "seconds": max(60, min(int(body.get("seconds") or 60), 900))})
+
+    def start_topics(self, body):
+        if body.get("lang") not in LANGS:
+            raise VideoError("Оберіть мову.")
+        self.start(None, self.find_topics, body)
+
+    def last_script(self):
+        try:
+            return json.loads((VIDEO_DIR / "last_script.json").read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def resume(self, pid):
+        self.start(pid, self.run_all, self.load(pid))
+
+    def change(self, body):
+        p, wish, shot = self.load(body.get("id")), (body.get("wish") or "").strip()[:2000], body.get("shot")
+        if not wish or not p.get("ready"):
+            raise VideoError("Опишіть, що змінити.")
+        if shot is not None and not 0 <= int(shot) < len(p["lines"]):
+            raise VideoError("Немає такої сцени.")
+
+        def go():
+            self.scene(p, wish, None if shot is None else int(shot))
+            return self.montage(self.load(p["parent"]))
+        self.start(p["parent"], go)
+
+    def undo(self, pid):
+        p, d = self.load(pid), self.dir(pid)
+        if not (d / "scene-before.js").exists():
+            raise VideoError("Немає попередньої версії.")
+
+        def go():
+            a, b = d / "scene.js", d / "scene-before.js"
+            now, before = a.read_text(encoding="utf-8"), b.read_text(encoding="utf-8")
+            a.write_text(before, encoding="utf-8")
+            b.write_text(now, encoding="utf-8")
+            return self.montage(self.load(p["parent"]))
+        self.start(p["parent"], go)
+
+    def view(self, pid):
+        return self.view_doc(self.load(pid))
+
+    def save_upload(self, name, stream, length):
+        ext = Path(name).suffix.lower()
+        if ext not in (".mp3", ".wav", ".m4a", ".aac", ".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp"):
+            raise VideoError("Такий тип файлу не підтримується.")
+        if length > 500 * 1024 * 1024:
+            raise VideoError("Файл завеликий: до 500 МБ.")
+        out = VIDEO_DIR / "tmp" / (uuid.uuid4().hex + ext)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with open(out, "wb") as f:
+            while length > 0:
+                chunk = stream.read(min(length, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                length -= len(chunk)
+        return out.name
+
+    def file(self, pid, name):
+        """Лише готові файли всередині папки проєкту."""
+        f = self.dir(pid) / ("media" if name.startswith("media/") else "") / Path(name).name
+        return f if f.suffix.lower() in (".mp4", ".webm", ".jpg", ".srt", ".txt") and f.is_file() else None
