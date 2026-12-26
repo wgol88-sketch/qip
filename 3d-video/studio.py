@@ -19,7 +19,7 @@ from news import NewsMixin
 from publish import PublishMixin
 from sound import write_bed
 from tts_worker import RATE, louder, read_wav, shape, take_key, write_wav
-from voices import cast, engine, speaks
+from voices import PASSAGE, cast, engine, live, speaks
 
 BASE_DIR = Path(__file__).resolve().parent
 VIDEO_DIR = Path(os.environ.get("VIDEO3D_HOME", Path.home() / "Movies" / "3D-video"))
@@ -170,7 +170,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin):
                 own.append(json.loads(f.read_text(encoding="utf-8")))
             except Exception:
                 continue
-        return sorted(own, key=lambda v: v["name"]) + cast() + PRESETS
+        return sorted(own, key=lambda v: v["name"]) + live() + cast() + PRESETS
 
     def voice(self, vid):
         v = next((v for v in self.voices() if v["id"] == vid), None)
@@ -272,6 +272,8 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin):
             design = v["design"] + (f" Delivery: {style}." if style else "")
             ref = hashlib.sha1(json.dumps([design, SAMPLES[base]]).encode()).hexdigest()[:20]
             v.update(design=design, ref_audio=str(VIDEO_DIR / "cast" / f"{ref}.wav"), ref_text=SAMPLES[base], ref_language=LANGS[base][1], ref_lang=base)
+        elif v["kind"] == "live":
+            v["kind"] = "clone"
         elif v["kind"] == "clone":
             v["ref_lang"] = v.get("lang")
         return VIDEO_DIR / "samples" / f"{name}.wav", v
@@ -289,6 +291,40 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin):
             for name in ("samples", "cast"):
                 (VIDEO_DIR / name).mkdir(parents=True, exist_ok=True)
             self.worker({"mode": "samples", "voices": todo, "sample": SAMPLES[lang], "lang": lang, "engine": engine(lang), "language": LANGS[lang][1]}, "Готую проби голосів")
+
+    def compared(self, vid, lang, style=""):
+        """Голоси для порівняння: обраний зараз і живий диктор на кожній моделі."""
+        if lang not in PASSAGE:
+            raise VideoError("Порівняння поки є лише для німецької.")
+        now = next((v for v in self.voices() if v["id"] == vid and speaks(v, lang) and v["kind"] not in ("live", "say")), None) or next(v for v in cast() if v["lang"] == lang)
+        out = []
+        for x in [now] + live():
+            v = self.speaker({"voice": x, "lang": lang, "voice_style": (style or "").strip()[:300] if x is now else ""})
+            v.update(name=x["name"], engine=engine(lang, v))
+            f = VIDEO_DIR / "samples" / ("cmp-" + hashlib.sha1(json.dumps([PASSAGE[lang], v["engine"], v.get("speaker"), v.get("style"), v.get("ref_text"), Path(v.get("ref_audio") or "").name]).encode()).hexdigest()[:20] + ".wav")
+            out.append((x, {**v, "out": str(f)}, f))
+        return out
+
+    def view_compare(self, vid, lang, style):
+        rows = []
+        for n, (x, _, f) in enumerate(self.compared(vid, lang, style)):
+            ready = f.exists() and f.with_suffix(".json").exists()
+            rows.append({"id": x["id"], "name": x["name"], "about": x.get("about", ""), "now": not n, "file": f.name if ready else None, **(json.loads(f.with_suffix(".json").read_text()) if ready else {})})
+        return {"text": PASSAGE[lang], "voices": rows}
+
+    def compare(self, vid, lang, style):
+        rows = self.compared(vid, lang, style)
+
+        def go():
+            if rows[0][0]["kind"] == "cast":
+                self.make_samples([rows[0][0]["id"]], lang, style)
+            (VIDEO_DIR / "samples").mkdir(parents=True, exist_ok=True)
+            todo = [v for _, v, f in rows if not f.exists()]
+            if todo:
+                self.worker({"mode": "compare", "voices": todo, "sentences": split_sentences(PASSAGE[lang]), "lang": lang, "language": LANGS[lang][1]}, "Озвучую уривок різними голосами")
+            if not any(f.exists() for _, _, f in rows):
+                raise VideoError("Жодна модель не озвучила уривок. Причини в журналі.")
+        self.start(None, go)
 
     def design_voice(self, description, lang):
         if not LANGS[lang][1]:
@@ -321,6 +357,8 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin):
         v["style"] = p.get("voice_style", "")
         if v["kind"] == "cast":
             v = {**self.sample(v["id"], p["lang"], v["style"])[1], "kind": "clone"}
+        elif v["kind"] == "live":
+            v.update(next((x for x in live() if x["id"] == v["id"]), {}), kind="clone", style="")  # програму могли перенести в іншу теку
         elif v["kind"] == "clone":
             v["ref_lang"] = v.get("lang")
         return v
@@ -329,7 +367,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin):
         v = self.speaker(p)
         if p["voice"]["kind"] == "cast":
             self.make_samples([p["voice"]["id"]], p["lang"], p.get("voice_style", ""))
-        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "takes": str(VIDEO_DIR / "takes"), "fresh": fresh, "pitch": p.get("pitch", 1), "engine": engine(p["lang"]), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "takes": str(VIDEO_DIR / "takes"), "fresh": fresh, "pitch": p.get("pitch", 1), "engine": engine(p["lang"], v), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
 
     # --- проба сценарію частинами
     def script_parts(self, body):

@@ -14,8 +14,8 @@ import numpy as np
 from types import SimpleNamespace
 from tts_worker import read_wav
 class M:
-    def generate(self, text, lang_code="auto", voice=None, instruct=None, ref_audio=None, ref_text=None, exaggeration=0, cfg_weight=0):
-        assert (lang_code == "sv" and os.path.exists(ref_audio)) if "chatterbox" in self.name else instruct if "Design" in self.name else (voice or (ref_audio and ref_text)) and lang_code != "sv"
+    def generate(self, text, lang_code="auto", voice=None, instruct=None, ref_audio=None, ref_text=None, exaggeration=0, cfg_weight=0, inference_timesteps=0, cfg_value=0):
+        assert os.path.exists(ref_audio) and inference_timesteps if "Vox" in self.name else (lang_code in ("sv", "de") and os.path.exists(ref_audio)) if "chatterbox" in self.name else instruct if "Design" in self.name else (voice or (ref_audio and ref_text)) and lang_code != "sv"
         print(self.name, file=open(os.environ["FAKE_STATE"] + ".models", "a"))
         n = os.environ["FAKE_STATE"]; k = int(open(n).read() or 0) if os.path.exists(n) else 0; open(n, "w").write(str(k + 1))
         said = "completely different words here" if k == 1 else text   # друга спроба навмисно невдала
@@ -24,6 +24,8 @@ class M:
         a, sr = read_wav(f)
         a = np.interp(np.arange(0, len(a), sr / 24000), np.arange(len(a)), a)
         open(os.environ["FAKE_STATE"] + ".said", "w").write(said)
+        if "Vox" in self.name:  # ця модель говорить у 48 кГц
+            yield SimpleNamespace(audio=np.interp(np.arange(0, len(a), .5), np.arange(len(a)), a), sample_rate=48000); return
         yield SimpleNamespace(audio=a)
 def load_model(name):
     m = M(); m.name = name; return m

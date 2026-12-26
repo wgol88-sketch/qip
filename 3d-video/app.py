@@ -128,6 +128,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(studio.view_chat(q.get("id")))
             if path == "/api/samples":
                 return self._json({"ready": studio.samples_ready(q.get("lang"), q.get("style", ""))})
+            if path == "/api/compare":
+                return self._json(studio.view_compare(q.get("voice"), q.get("lang"), q.get("style", "")))
+            if path == "/api/compare.wav":
+                name = q.get("name", "")
+                f = VIDEO_DIR / "samples" / name
+                return self._media(f) if re.fullmatch(r"cmp-[0-9a-f]{20}\.wav", name) and f.exists() else self._json({"error": "Немає такої проби."}, 404)
             if path == "/api/take.wav":
                 name = q.get("name", "")
                 f = VIDEO_DIR / "tmp" / f"take-{name}.wav"
@@ -210,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/parts/record":
             studio.script_parts(body)  # помилку видно одразу, а не після запуску
             return studio.start(None, studio.record_parts, body)
+        if path == "/api/compare":
+            return studio.compare(body.get("voice"), body.get("lang"), body.get("style") or "")
         if path == "/api/voice/sample":
             ids, lang, style = body.get("voices") or [], body.get("lang"), body.get("style") or ""
             for vid in ids:

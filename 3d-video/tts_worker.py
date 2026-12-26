@@ -5,6 +5,7 @@
 Окремий процес звільняє пам'ять Mac, щойно озвучка готова.
 """
 import difflib
+import gc
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -22,9 +24,10 @@ MODELS = {
     "design": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
     "clone": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
     "multi": "mlx-community/chatterbox-multilingual-v3",  # шведська: Qwen3-TTS її не знає
+    "vox": "mlx-community/VoxCPM2-8bit",
     "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16",
 }
-RATE = 24000
+RATE = 48000  # VoxCPM2 говорить у 48 кГц; решта моделей у 24 кГц, їхній звук перераховується
 GOOD_MATCH = 0.8
 MAX_TRIES = 3
 
@@ -37,12 +40,31 @@ def norm(word):
     return re.sub(r"[^\w]", "", word.lower().replace("ё", "е"))
 
 
+def resample(audio, rate):
+    if rate == RATE or not len(audio):
+        return audio
+    n, m = len(audio), round(len(audio) * RATE / rate)
+    f = np.fft.rfft(audio)
+    out = np.zeros(m // 2 + 1, f.dtype)
+    k = min(len(f), len(out))
+    out[:k] = f[:k]
+    return (np.fft.irfft(out, m) * (m / n)).astype(np.float32)
+
+
+def sound(results, name):
+    """Збирає відповідь моделі в один запис зі спільною частотою."""
+    parts = [resample(np.array(r.audio, dtype=np.float32).reshape(-1), getattr(r, "sample_rate", None) or 24000) for r in results]
+    if not parts:
+        raise RuntimeError(f"{name} не повернув звук.")
+    return trim(np.concatenate(parts))
+
+
 def read_wav(path):
     with wave.open(str(path), "rb") as w:
         data = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
         if w.getnchannels() > 1:
             data = data.reshape(-1, w.getnchannels()).mean(axis=1)
-        return data, w.getframerate()
+        return resample(data, w.getframerate()), RATE
 
 
 def write_wav(path, audio, rate=RATE):
@@ -139,11 +161,7 @@ class Qwen:
 
     def speak(self, text, language, **kw):
         kw = {k: v for k, v in kw.items() if v}
-        parts = [np.array(r.audio, dtype=np.float32).reshape(-1)
-                 for r in self.model.generate(text, lang_code=language, **kw)]
-        if not parts:
-            raise RuntimeError("Qwen3-TTS не повернула звук.")
-        return trim(np.concatenate(parts))
+        return sound(self.model.generate(text, lang_code=language, **kw), "Qwen3-TTS")
 
 
 class Chatterbox:
@@ -154,10 +172,17 @@ class Chatterbox:
 
     def speak(self, text, lang, ref, native):
         # зразок іншою мовою лишив би її акцент, тому вплив зразка на вимову вимикаємо
-        parts = [np.array(r.audio, dtype=np.float32).reshape(-1) for r in self.model.generate(text, lang_code=lang, ref_audio=ref, exaggeration=0.5, cfg_weight=0.5 if native else 0.0)]
-        if not parts:
-            raise RuntimeError("Chatterbox не повернув звук.")
-        return trim(np.concatenate(parts))
+        return sound(self.model.generate(text, lang_code=lang, ref_audio=ref, exaggeration=0.5, cfg_weight=0.5 if native else 0.0), "Chatterbox")
+
+
+class Vox:
+    def __init__(self):
+        emit("log", text="Завантажую VoxCPM2 (першого разу близько 3,2 ГБ)…")
+        from mlx_audio.tts.utils import load_model
+        self.model = load_model(MODELS["vox"])
+
+    def speak(self, text, ref):
+        return sound(self.model.generate(text, ref_audio=str(ref), inference_timesteps=10, cfg_value=2.0), "VoxCPM2")
 
 
 def louder(audio):
@@ -179,7 +204,7 @@ def shape(path, speed, pitch, ffmpeg):
 
 def take_key(text, voice, lang):
     """Ім'я запису одного речення: той самий текст тим самим голосом записується один раз."""
-    return hashlib.sha1(json.dumps([text, lang] + [voice.get(k) or "" for k in ("kind", "speaker", "style", "ref_audio", "ref_text")], ensure_ascii=False).encode()).hexdigest()[:24]
+    return hashlib.sha1(json.dumps([text, lang] + [voice.get(k) or "" for k in ("kind", "speaker", "style", "ref_audio", "ref_text")] + ([voice["engine"]] if voice.get("engine") else []), ensure_ascii=False).encode()).hexdigest()[:24]
 
 
 def say(text, voice, path):
@@ -208,6 +233,9 @@ def job_speak(job):
         elif job.get("engine") == "chatterbox":
             multi = Chatterbox()
             make = lambda text, path: multi.speak(text, lang, voice["ref_audio"], voice.get("ref_lang") == lang)
+        elif job.get("engine") == "vox":
+            vox = Vox()
+            make = lambda text, path: vox.speak(text, voice["ref_audio"])
         else:
             qwen = Qwen(voice["kind"])
             opts = ({"voice": voice["speaker"], "instruct": voice.get("style")} if voice["kind"] == "preset"
@@ -252,7 +280,7 @@ def job_speak(job):
         for f in (take, note):
             os.utime(f)
         info = json.loads(note.read_text(encoding="utf-8"))
-        shutil.copy(take, path)
+        write_wav(path, read_wav(take)[0])  # давні записи мають іншу частоту
         shape(path, job.get("speed", 1), job.get("pitch", 1), job.get("ffmpeg"))
         duration = len(read_wav(path)[0]) / RATE
         k = duration / info["duration"] if info["duration"] else 1  # слова зсуваються разом зі швидкістю
@@ -263,7 +291,7 @@ def job_speak(job):
 
 def job_samples(job):
     """Короткі проби кількох голосів; модель завантажується один раз на кожен вид голосу."""
-    todo = sorted(job["voices"], key=lambda v: v["kind"])
+    todo = sorted(job["voices"], key=lambda v: (v["kind"], v.get("engine", "")))
     model = kind = None
 
     def use(name, make):
@@ -288,14 +316,53 @@ def job_samples(job):
         done += 1
         if v["kind"] == "say":
             audio = say(job["sample"], v["speaker"], Path(v["out"]).with_suffix(".part.wav"))
-        elif job.get("engine") == "chatterbox":
+        elif (v.get("engine") or job.get("engine")) == "chatterbox":
             audio = use("multi", Chatterbox).speak(job["sample"], job["lang"], v["ref_audio"], v.get("ref_lang") == job["lang"])
+        elif v.get("engine") == "vox":
+            audio = use("vox", Vox).speak(job["sample"], v["ref_audio"])
         elif v["kind"] == "cast":
             audio = read_wav(v["ref_audio"])[0]
         else:
             audio = use(v["kind"], lambda: Qwen(v["kind"])).speak(job["sample"], job["language"], **({"voice": v["speaker"], "instruct": v.get("style")} if v["kind"] == "preset" else {"ref_audio": v["ref_audio"], "ref_text": v["ref_text"]}))
         keep(audio, v["out"])
     emit("result", done=len(todo))
+
+
+def job_compare(job):
+    """Той самий уривок різними моделями, речення за реченням, як у відео. Помилка однієї моделі не зупиняє решту."""
+    done, total = 0, len(job["voices"]) * len(job["sentences"])
+    for v in job["voices"]:
+        out = Path(v["out"])
+        try:
+            if v["engine"] == "vox":
+                model = Vox()
+                make = lambda text: model.speak(text, v["ref_audio"])
+            elif v["engine"] == "chatterbox":
+                model = Chatterbox()
+                make = lambda text: model.speak(text, job["lang"], v["ref_audio"], v.get("ref_lang") == job["lang"])
+            else:
+                model = Qwen(v["kind"])
+                kw = {"voice": v["speaker"], "instruct": v.get("style")} if v["kind"] == "preset" else {"ref_audio": v["ref_audio"], "ref_text": v["ref_text"]}
+                make = lambda text: model.speak(text, job["language"], **kw)
+            chunks, took = [], 0
+            for s in job["sentences"]:
+                emit("progress", done=done, total=total)
+                t = time.time()
+                chunks += [louder(make(s)), np.zeros(int(.24 * RATE), np.float32)]
+                took += time.time() - t
+                done += 1
+            audio = np.concatenate(chunks)
+            part = out.with_suffix(".part.wav")
+            write_wav(part, audio)
+            out.with_suffix(".json").write_text(json.dumps({"took": round(took, 1), "length": round(len(audio) / RATE, 1)}), encoding="utf-8")
+            part.replace(out)
+        except ModuleNotFoundError:
+            raise
+        except Exception as e:
+            emit("log", text=f"⚠️ {v['name']}: не вдалося озвучити ({str(e)[:200] or type(e).__name__}).")
+        model = make = None  # звільнити пам'ять до наступної моделі
+        gc.collect()
+    emit("result", done=done)
 
 
 def job_design(job):
@@ -311,7 +378,7 @@ def job_transcribe(job):
 if __name__ == "__main__":
     task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     try:
-        {"speak": job_speak, "samples": job_samples, "design": job_design, "transcribe": job_transcribe}[task["mode"]](task)
+        {"speak": job_speak, "samples": job_samples, "compare": job_compare, "design": job_design, "transcribe": job_transcribe}[task["mode"]](task)
     except ModuleNotFoundError as e:
         emit("error", text=f"Не встановлено {e.name}. Запустіть програму через «Запустити.command» на Mac із чипом Apple.")
         sys.exit(1)

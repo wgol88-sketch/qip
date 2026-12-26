@@ -1,4 +1,5 @@
 """Голоси: персонажі за країнами, рушії для мов і фрази для проб."""
+from pathlib import Path
 
 # мова озвучки -> рушій; решту мов говорить Qwen3-TTS
 ENGINES = {"sv": "chatterbox", "uk": "say"}
@@ -16,8 +17,23 @@ CAST = [
 ]
 
 
-def engine(lang):
-    return ENGINES.get(lang, "qwen")
+LIVE = Path(__file__).resolve().parent / "live"  # записи справжніх дикторів, які дозволили робити з них синтез (CC0)
+LIVE_ENGINES = [("vox", "VoxCPM2", "живий диктор, найновіша модель"), ("chatterbox", "Chatterbox", "той самий диктор, інша модель"), ("qwen", "Qwen", "той самий диктор, модель, що й у персонажів")]
+PASSAGE = {"de": "Samstag, der sechsundzwanzigste Dezember. Nach dem Ende der Waffenruhe wurde Kyjiw in der Nacht erneut angegriffen. Nach Angaben des Rettungsdienstes wurden dreizehn Menschen verletzt. "
+                 "Moskau erklärt, man habe ein Heizkraftwerk getroffen. Unabhängig bestätigt ist das nicht."}  # уривок новин для порівняння голосів
+
+
+def live():
+    """Справжній німецький диктор, той самий запис для кожної моделі."""
+    ref, text = LIVE / "thorsten.wav", LIVE / "thorsten.txt"
+    if not (ref.exists() and text.exists()):
+        return []
+    said = text.read_text(encoding="utf-8").strip()
+    return [{"id": f"live:de:{key}", "name": f"Торстен · {name}", "about": about, "kind": "live", "lang": "de", "engine": key, "ref_audio": str(ref), "ref_text": said, "ref_lang": "de"} for key, name, about in LIVE_ENGINES]
+
+
+def engine(lang, voice=None):
+    return (voice or {}).get("engine") or ENGINES.get(lang, "qwen")
 
 
 def cast():
@@ -31,4 +47,4 @@ def speaks(v, lang):
     kind = v["kind"]
     if kind == "say" or lang == "uk":
         return kind == "say" and lang == "uk"
-    return v["lang"] == lang if kind == "cast" else engine(lang) == "qwen" if kind == "preset" else True
+    return v["lang"] == lang if kind in ("cast", "live") else engine(lang) == "qwen" if kind == "preset" else True
