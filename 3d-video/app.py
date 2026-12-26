@@ -114,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(studio.job)
             if path == "/api/script":
                 return self._json({"script": studio.last_script()})
+            if path == "/api/topics":
+                return self._json(studio.topics())
             if path == "/api/projects":
                 return self._json(studio.projects())
             if path == "/api/project":
@@ -144,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"Внутрішня помилка: {e}"}, 500)
 
     def _act(self, path, body):
-        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch"):
+        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics"):
             if not find_claude():
                 raise VideoError("Спершу встановіть Claude Code: кнопка «Claude» вгорі.")
         if path == "/api/script":
@@ -155,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.resume(body.get("id"))
         if path == "/api/change":
             return studio.change(body)
+        if path == "/api/topics":
+            return studio.start(None, studio.find_topics, body)
         if path == "/api/rematch":
             return studio.rematch(body.get("id"))
         if path == "/api/more-video":

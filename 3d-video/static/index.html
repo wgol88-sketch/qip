@@ -61,6 +61,7 @@
   .big img { max-width:100%; max-height:86vh; border-radius:10px; }
   @media (max-width:1150px) { .result { flex-direction:column; } .result video { max-width:100%; } }
 .head{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;width:100%}.head h2{margin:0}.head button{flex:none}input[type=range]{width:100%;accent-color:#ff9f43}
+.link{background:none;border:0;color:#ff9f43;font:inherit;font-size:13px;cursor:pointer;padding:0;text-decoration:underline}.ideas{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}.idea{background:#17181c;border:1px solid #2a2c31;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px}.idea h3{margin:0;font-size:16px}.idea ul{margin:0;padding-left:18px}.idea .btn{margin-top:auto}
 .old{flex:1;border:1px solid #2a2c31;border-radius:14px;padding:18px}.old summary{margin-top:8px;color:#8f9299;cursor:pointer}.result .old video{width:100%;max-width:100%;margin-top:10px}
 .listen{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #2a2c31}.listen>div{flex:1;min-width:0}.listen .hint{display:block}.listen .play{width:44px;flex:none}.listen.on b{color:#ff9f43}#lList{max-height:52vh;overflow:auto}
 </style>
@@ -70,7 +71,7 @@
   <div class="top"><h1>3D-відео</h1><span><button class="ghost" id="openKeys">Стоки</button> <button class="ghost" id="openClaude"><span class="dot" id="dot"></span>Claude</button></span></div>
   <div class="tabs" role="tablist"><button role="tab" data-mode="3d">3D-анімація</button><button role="tab" data-mode="doc">Документальне</button></div>
   <div class="block">
-    <div><label class="t" for="topic">Тема</label><textarea id="topic" rows="3" placeholder="Чому ліфт не падає, якщо перерізати трос"></textarea></div>
+    <div><div class="head"><label class="t" for="topic">Тема</label><button class="link" id="openTopics">Порадь теми</button></div><textarea id="topic" rows="3" placeholder="Чому ліфт не падає, якщо перерізати трос"></textarea></div>
     <div class="row"><div><label class="t" for="format">Сюжет</label><select id="format"></select></div>
       <div><label class="t" for="secs">Тривалість</label><select id="secs"></select></div></div>
     <div class="row"><div><label class="t" for="lang">Мова відео</label><select id="lang"></select></div>
@@ -110,6 +111,14 @@
   <div class="hint">Програма працює через Claude Code і ваш акаунт Claude. Ключі не потрібні, але кожне відео витрачає ліміти підписки. Встановлення і вхід відкриються в Терміналі.</div>
   <div class="row"><button class="btn" id="cInstall">Встановити</button><button class="btn" id="cLogin">Увійти</button><button class="ghost" id="cCheck">Перевірити</button><button class="ghost" data-close>Закрити</button></div>
   <div class="err" id="cMsg"></div>
+</div></div>
+
+<div class="modal" id="mTopics"><div class="box">
+  <h2>Яку тему хочете?</h2>
+  <div><label class="t" for="tWish">Напрямок своїми словами (можна лишити порожнім)</label><textarea id="tWish" rows="3" placeholder="Куди поділись машини із заводів Німеччини після 60-х років"></textarea></div>
+  <div><label class="t" for="tFormat">Рубрика</label><select id="tFormat"></select></div>
+  <div class="row"><button class="btn" id="tFind">Знайти теми</button><button class="ghost" id="tLast">Попередні теми</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint">Claude шукає в інтернеті й пропонує шість тем із фактами та джерелами. Це кілька хвилин.</div>
 </div></div>
 
 <div class="modal" id="mListen"><div class="box">
@@ -309,6 +318,19 @@ function showScript() {
     <p class="hint">Текст уже в полі ліворуч. Виправте його там і натисніть «Створити відео».</p></div>`;
   document.querySelectorAll("[data-title]").forEach(b => { b.classList.toggle("on", b.dataset.title === title); b.onclick = () => { title = b.dataset.title; document.querySelectorAll("[data-title]").forEach(x => x.classList.toggle("on", x === b)); }; });
 }
+let ideas = [];
+const PICTURE = { all3d:["Усе в 3D", "all", ""], mixed:["Відео, фото й 3D", "third", "mostly"], footage:["Переважно відео", "", "mostly"] };
+function showTopics(r) {
+  ideas = r.topics; closed = project?.id || closed; project = null; loadProjects(); const safe = u => /^https?:/.test(u) ? esc(u) : "#";
+  $("view").innerHTML = `<div class="head"><h2>${r.wish ? "Теми: " + esc(r.wish) : "Теми для відео"}</h2><button class="ghost" data-shut>✕ Закрити</button></div><p class="hint">Оберіть одну, і програма заповнить форму. Далі «Написати сценарій».</p><div class="ideas">${ideas.map((t, i) => `<div class="idea"><span class="hint">${esc(info.docFormats[t.format])} · ${PICTURE[t.picture][0]}</span><h3>${esc(t.title)}</h3><div>${esc(t.angle)}</div><ul>${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul><div class="hint"><b>Що пишуть:</b> ${esc(t.written)}</div><div class="hint">${t.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div><button class="btn" data-idea="${i}">Взяти цю тему</button></div>`).join("")}</div>`;
+  document.querySelectorAll("[data-idea]").forEach(b => b.onclick = () => {
+    const t = ideas[b.dataset.idea], look = PICTURE[t.picture]; setMode("doc"); $("topic").value = `${t.title} ${t.angle}`; $("format").value = t.format; $("insert3d").value = look[1]; $("visuals").value = look[2]; $("insert3d").onchange?.();
+    document.querySelectorAll("[data-idea]").forEach(x => x.textContent = x === b ? "✓ Обрано" : "Взяти цю тему"); $("topic").scrollIntoView({ block:"center" }); $("topic").focus({ preventScroll:true });
+  });
+}
+$("openTopics").onclick = async () => { options($("tFormat"), [["", "Будь-яка, запропонуй різні"], ...Object.entries(info.docFormats).filter(f => f[0] !== "free")]); if (!$("tWish").value) $("tWish").value = $("topic").value; $("tLast").hidden = !(await api("topics")).topics.length; $("mTopics").classList.add("on"); };
+$("tLast").onclick = async () => { showTopics(await api("topics")); $("mTopics").classList.remove("on"); };
+$("tFind").onclick = async () => { if (!await ready()) return; $("mTopics").classList.remove("on"); run(() => api("topics", { wish:$("tWish").value, format:$("tFormat").value, lang:$("lang").value, model:$("model").value }), showTopics); };
 function takeScript(s, start) { script = s; title = s.titles[0] || ""; $("text").value = s.script; $("text").oninput(); $("lang").value = s.lang; fillVoices($("voice").value); setMode(s.mode || "3d"); showScript(); if (start) $("go").click(); }
 $("write").onclick = async () => {
   if (!$("topic").value.trim()) return $("msg").textContent = "Напишіть тему.";

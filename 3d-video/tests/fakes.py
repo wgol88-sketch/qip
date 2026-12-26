@@ -62,12 +62,15 @@ state = Path(os.environ["FAKE_STATE"] + ".claude")
 def count(k):
     with open(state, "a") as f: f.write(k + "\n")
     return state.read_text().split("\n").count(k)
-assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic")) else "")
+assert "--safe-mode" in sys.argv and arg("--tools") == ("WebSearch" if text.startswith(("Research", "Plan a", "Documentary topic", "Suggest topics")) else "")
 import re
 SEEN = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"Navy","url":"https://navy.mil/x"}]'}]}})
 G = lambda **k: {"type": "none", "title": "", "items": [], "active": -1, "start": 0, "end": 0, "unit": "", **k}
 I = lambda t, v=0, sub="", c="": {"text": t, "value": v, "sub": sub, "color": c}
-if text.startswith("Plan a"):
+if text.startswith("Suggest topics"):
+    print(SEEN); T = lambda n, u: {"title": n, "angle": "Про що", "facts": ["1968"], "written": "Пишуть", "format": "origin", "picture": "all3d", "sources": [{"title": "Navy", "url": u}]}
+    out = {"topics": [T("Перша тема" if "Перша тема" not in text else "Друга тема", "https://navy.mil/x"), T("Вигадана", "https://no.example/")]}
+elif text.startswith("Plan a"):
     print(SEEN); count("outline")
     n = int(re.search(r"exactly (\d+) chapters", text).group(1))
     out = {"titles": ["Doc", "B", "C"], "plot": "Сюжет", "description": "Desc", "chapters": [{"title": f"Part {i + 1}", "covers": "x", "hook": "y"} for i in range(n)], "mechanism": 1}

@@ -159,6 +159,29 @@ class DocMixin:
         from studio import VIDEO_DIR
         return DocBrain(model, self.log, self.cancelled.is_set, VIDEO_DIR / "tmp" / "claude")
 
+    # --- теми
+    def topics(self):
+        from studio import VIDEO_DIR
+        try:
+            return json.loads((VIDEO_DIR / "topics.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"wish": "", "topics": [], "past": []}
+
+    def find_topics(self, body):
+        from docbrain import ALLOWED
+        from studio import LANGS, VIDEO_DIR
+        old, lang = self.topics(), body.get("lang") if body.get("lang") in LANGS else "en"
+        wish, shape = (body.get("wish") or "").strip()[:500], ALLOWED.get(body.get("format"))
+        self.stage("Claude шукає теми")
+        past = (old["past"] + [t["title"] for t in old["topics"]])[-60:]
+        found = self.doc_brain(body.get("model")).topics(wish, shape and f"{shape[0]}, {shape[1]}", LANGS[lang][0], ALLOWED, past + [p["title"] for p in self.projects()][:30])
+        if not found:
+            raise BrainError("Не знайшлося тем зі справжніми джерелами. Спробуйте ширший напрямок.")
+        VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+        new = {"wish": wish, "topics": found, "past": past}
+        (VIDEO_DIR / "topics.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
+        return new
+
     # --- сценарій
     def write_long(self, body):
         from studio import LANGS, VIDEO_DIR

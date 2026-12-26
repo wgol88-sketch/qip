@@ -169,6 +169,18 @@ class EndToEnd(App):
         self.assertEqual(e.exception.code, 403)
 
 
+class Topics(App):
+    PORT = 8764
+
+    def test_topics(self):
+        """Теми без справжнього джерела відкидаються, а повторно ті самі не пропонуються."""
+        self.assertEqual(self.call("/api/topics")["topics"], [])
+        for title in ("Перша тема", "Друга тема"):
+            self.call("/api/topics", {"wish": "Машини", "lang": "de", "format": "origin"})
+            self.assertEqual(self.wait()["error"], "")
+            self.assertEqual([t["title"] for t in self.call("/api/topics")["topics"]], [title])
+
+
 class Documentary(App):
     PORT = 8767
 
