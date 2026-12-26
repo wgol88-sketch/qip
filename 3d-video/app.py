@@ -117,6 +117,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(studio.projects())
             if path == "/api/project":
                 return self._json(studio.view(q.get("id")))
+            if path == "/api/samples":
+                return self._json({"ready": studio.samples_ready(q.get("lang"), q.get("style", ""))})
+            if path == "/api/sample.wav":
+                f = studio.sample(q.get("voice"), q.get("lang"), q.get("style", ""))[0]
+                return self._media(f) if f.exists() else self._json({"error": "not found"}, 404)
             f = VIDEO_DIR / "tmp" / "design.wav" if path == "/api/design.wav" else studio.file(q.get("id"), q.get("name", "")) if path == "/api/file" else None
             return self._media(f) if f and f.exists() else self._json({"error": "not found"}, 404)
         except VideoError as e:
@@ -170,17 +175,22 @@ class Handler(BaseHTTPRequestHandler):
             return terminal(f"'{exe}' auth login")
         if path == "/api/voice/design":
             text, lang = (body.get("description") or "").strip(), body.get("lang")
-            if not text or lang not in SAMPLES:
+            if not text or lang not in SAMPLES or lang == "uk":
                 raise VideoError("Опишіть голос і оберіть мову.")
             return studio.start(None, studio.design_voice, text, lang)
+        if path == "/api/voice/sample":
+            ids, lang, style = body.get("voices") or [], body.get("lang"), body.get("style") or ""
+            for vid in ids:
+                studio.sample(vid, lang, style)
+            return studio.start(None, studio.make_samples, ids, lang, style)
         if path == "/api/voice/keep":
             wav = VIDEO_DIR / "tmp" / "design.wav"
-            if not wav.exists() or body.get("lang") not in SAMPLES:
+            if not wav.exists() or body.get("lang") not in SAMPLES or body["lang"] == "uk":
                 raise VideoError("Спершу створіть голос.")
             return {"voice": studio.save_voice(body.get("name") or "", body["lang"], SAMPLES[body["lang"]], wav)}
         if path == "/api/voice/clone":
             f = VIDEO_DIR / "tmp" / Path(body.get("file") or "").name
-            if not f.is_file() or body.get("lang") not in SAMPLES:
+            if not f.is_file() or body.get("lang") not in SAMPLES or body["lang"] == "uk":
                 raise VideoError("Додайте запис голосу.")
             return studio.start(None, studio.clone_voice, f, body.get("name") or "", body["lang"])
         if path == "/api/reveal":

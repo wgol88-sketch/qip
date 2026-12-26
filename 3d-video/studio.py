@@ -39,15 +39,16 @@ SAMPLES = {
     "fr": "Chaque machine cache une histoire. Ce soir, nous ouvrons celle-ci pour regarder dedans.",
     "it": "Ogni macchina nasconde una storia. Stasera apriamo questa e guardiamo dentro.",
     "pt": "Cada máquina esconde uma história. Hoje abrimos esta e olhamos por dentro.",
+    "uk": "Кожна машина приховує історію. Сьогодні ми відкриємо цю й зазирнемо всередину.",
 }
 PRESETS = [
-    {"id": "preset:Ryan", "name": "Ryan", "kind": "preset", "speaker": "Ryan"},
-    {"id": "preset:Aiden", "name": "Aiden", "kind": "preset", "speaker": "Aiden"},
-    {"id": "preset:Eric", "name": "Eric", "kind": "preset", "speaker": "Eric"},
-    {"id": "preset:Dylan", "name": "Dylan", "kind": "preset", "speaker": "Dylan"},
-    {"id": "preset:Uncle_Fu", "name": "Uncle Fu", "kind": "preset", "speaker": "Uncle_Fu"},
-    {"id": "preset:Vivian", "name": "Vivian", "kind": "preset", "speaker": "Vivian"},
-    {"id": "preset:Serena", "name": "Serena", "kind": "preset", "speaker": "Serena"},
+    {"id": "preset:Ryan", "name": "Ryan", "kind": "preset", "speaker": "Ryan", "about": "чоловічий, енергійний"},
+    {"id": "preset:Aiden", "name": "Aiden", "kind": "preset", "speaker": "Aiden", "about": "чоловічий, світлий, американський"},
+    {"id": "preset:Eric", "name": "Eric", "kind": "preset", "speaker": "Eric", "about": "чоловічий, жвавий, трохи хрипкий"},
+    {"id": "preset:Dylan", "name": "Dylan", "kind": "preset", "speaker": "Dylan", "about": "чоловічий, молодий, природний"},
+    {"id": "preset:Uncle_Fu", "name": "Uncle Fu", "kind": "preset", "speaker": "Uncle_Fu", "about": "чоловічий, зрілий, низький"},
+    {"id": "preset:Vivian", "name": "Vivian", "kind": "preset", "speaker": "Vivian", "about": "жіночий, яскравий, молодий"},
+    {"id": "preset:Serena", "name": "Serena", "kind": "preset", "speaker": "Serena", "about": "жіночий, теплий, м'який"},
     {"id": "say:Lesya", "name": "Lesya: українська, системний голос macOS", "kind": "say", "speaker": "Lesya"},
 ]
 
@@ -236,6 +237,28 @@ class Studio(DocMixin):
         finally:
             jf.unlink(missing_ok=True)
             ef.unlink(missing_ok=True)
+
+    def sample(self, vid, lang, style):
+        """Файл проби голосу. Інша мова або манера означає інший файл."""
+        v = self.voice(vid)
+        if lang not in SAMPLES or (v["kind"] == "say") != (lang == "uk"):
+            raise VideoError("Цей голос не говорить обраною мовою.")
+        style = (style or "").strip()[:300] if v["kind"] == "preset" else ""
+        name = hashlib.sha1(json.dumps([vid, lang, style, SAMPLES[lang]]).encode()).hexdigest()[:20]
+        return VIDEO_DIR / "samples" / f"{name}.wav", {**v, "style": style}
+
+    def samples_ready(self, lang, style):
+        return [v["id"] for v in self.voices() if (v["kind"] == "say") == (lang == "uk") and self.sample(v["id"], lang, style)[0].exists()]
+
+    def make_samples(self, ids, lang, style):
+        todo = []
+        for vid in dict.fromkeys(ids):
+            f, v = self.sample(vid, lang, style)
+            if not f.exists():
+                todo.append({**v, "out": str(f)})
+        if todo:
+            (VIDEO_DIR / "samples").mkdir(parents=True, exist_ok=True)
+            self.worker({"mode": "samples", "voices": todo, "sample": SAMPLES[lang], "language": LANGS[lang][1]}, "Готую проби голосів")
 
     def design_voice(self, description, lang):
         if not LANGS[lang][1]:

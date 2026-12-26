@@ -181,6 +181,27 @@ def job_speak(job):
     emit("result", sentences=result)
 
 
+def job_samples(job):
+    """Короткі проби кількох голосів; модель завантажується один раз на кожен вид голосу."""
+    todo = sorted(job["voices"], key=lambda v: v["kind"])
+    qwen = kind = None
+    for i, v in enumerate(todo):
+        emit("progress", done=i, total=len(todo))
+        out = Path(v["out"])
+        part = out.with_suffix(".part.wav")
+        if v["kind"] == "say":
+            audio = say(job["sample"], v["speaker"], part)
+        else:
+            if kind != v["kind"]:
+                qwen = None  # спершу звільнити пам'ять попередньої моделі
+                qwen, kind = Qwen(v["kind"]), v["kind"]
+            audio = qwen.speak(job["sample"], job["language"], **({"voice": v["speaker"], "instruct": v.get("style")} if v["kind"] == "preset" else {"ref_audio": v["ref_audio"], "ref_text": v["ref_text"]}))
+        peak = float(np.abs(audio).max()) if len(audio) else 0
+        write_wav(part, audio * (0.85 / peak) if peak else audio)  # та сама гучність, що й у відео
+        part.replace(out)
+    emit("result", done=len(todo))
+
+
 def job_design(job):
     audio = Qwen("design").speak(job["sample"], job["language"], instruct=job["description"])
     write_wav(job["out"], audio)
@@ -194,7 +215,7 @@ def job_transcribe(job):
 if __name__ == "__main__":
     task = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     try:
-        {"speak": job_speak, "design": job_design, "transcribe": job_transcribe}[task["mode"]](task)
+        {"speak": job_speak, "samples": job_samples, "design": job_design, "transcribe": job_transcribe}[task["mode"]](task)
     except ModuleNotFoundError as e:
         emit("error", text=f"Не встановлено {e.name}. Запустіть програму через «Запустити.command» на Mac із чипом Apple.")
         sys.exit(1)

@@ -60,6 +60,7 @@
   .wish { display:flex; flex-direction:column; gap:8px; width:100%; max-width:420px; } .result .side { flex:1; }
   .big img { max-width:100%; max-height:86vh; border-radius:10px; }
   @media (max-width:1150px) { .result { flex-direction:column; } .result video { max-width:100%; } }
+.listen{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #2a2c31}.listen>div{flex:1;min-width:0}.listen .hint{display:block}.listen .play{width:44px;flex:none}.listen.on b{color:#ff9f43}#lList{max-height:52vh;overflow:auto}
 </style>
 </head>
 <body>
@@ -80,7 +81,7 @@
   <div><label class="t" for="text">Текст озвучки: можна вставити свій або виправити</label>
     <textarea id="text" rows="8" placeholder="Тут з'явиться сценарій"></textarea><div class="hint" id="count"></div></div>
   <div><label class="t" for="voice">Голос</label>
-    <div class="row"><select id="voice"></select><button class="ghost" id="openVoice" style="flex:none">Новий голос</button></div></div>
+    <div class="row"><select id="voice"></select><button class="ghost" id="openListen" style="flex:none">Послухати</button><button class="ghost" id="openVoice" style="flex:none">Новий голос</button></div></div>
   <div id="vstyleBox"><label class="t" for="vstyle">Як говорити (англійською, необов'язково)</label><input type="text" id="vstyle" placeholder="Calm documentary narrator, slow pace"></div>
   <div><label class="t" for="look" id="lookLabel"></label><input type="text" id="look" placeholder="Світле тло, латунь, вигляд у розрізі"></div>
   <div><label class="t" for="model">Хто будує сцену</label><select id="model"></select></div>
@@ -106,6 +107,14 @@
   <div class="hint">Програма працює через Claude Code і ваш акаунт Claude. Ключі не потрібні, але кожне відео витрачає ліміти підписки. Встановлення і вхід відкриються в Терміналі.</div>
   <div class="row"><button class="btn" id="cInstall">Встановити</button><button class="btn" id="cLogin">Увійти</button><button class="ghost" id="cCheck">Перевірити</button><button class="ghost" data-close>Закрити</button></div>
   <div class="err" id="cMsg"></div>
+</div></div>
+
+<div class="modal" id="mListen"><div class="box">
+  <h2>Послухати голоси</h2>
+  <div class="hint" id="lHint"></div>
+  <div id="lList"></div>
+  <div class="row"><button class="ghost" id="lAll">Підготувати всі проби</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint" id="lMsg" role="status"></div>
 </div></div>
 
 <div class="modal" id="mVoice"><div class="box">
@@ -252,7 +261,7 @@ function render() {
   $("reuse").onclick = () => { $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); setMode("3d"); script = p.sources?.length ? { sources:p.sources, description:p.description } : null; title = p.title; $("text").focus(); };
   document.querySelectorAll(".shot img").forEach(i => i.onclick = () => { $("bigImg").src = i.src; $("mBig").classList.add("on"); });
 }
-async function run(fn, done) { $("msg").textContent = ""; try { const r = await fn(); after = done || null; poll(); return r; } catch (e) { $("msg").textContent = $("vMsg").textContent = $("shMsg").textContent = e.message; } }
+async function run(fn, done) { $("msg").textContent = ""; try { const r = await fn(); after = done || null; poll(); return r; } catch (e) { $("msg").textContent = $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = e.message; } }
 async function poll() {
   if (polling) return; polling = true; let last = "";
   while (true) {
@@ -260,7 +269,8 @@ async function poll() {
     const count = j.total ? ` ${/^(Рендерю|Монтую)/.test(j.stage) ? Math.round(j.done / j.total * 100) + "%" : Math.min(j.done + 1, j.total) + "/" + j.total}` : "", text = j.stage + count;
     $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; $("stage").textContent = j.running ? text : "Не вдалося завершити"; $("jobErr").textContent = j.error;
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
-    $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = j.running ? text + "…" : j.error;
+    $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = j.running ? text + "…" : j.error;
+    if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (!project || project.id === j.project) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
     document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
     if (!j.running) {
@@ -311,6 +321,25 @@ $("shSearch").onclick = () => editShot({ action:"search", query:$("shQ").value, 
 $("shF").onchange = async () => { const f = $("shF").files[0]; if (f) try { editShot({ action:"upload", file:await upload(f) }); } catch (e) { $("shMsg").textContent = e.message; } };
 $("openClaude").onclick = () => { $("mClaude").classList.add("on"); loadClaude(); }; $("cCheck").onclick = loadClaude;
 for (const [b, p] of [["cInstall", "install"], ["cLogin", "login"]]) $(b).onclick = async () => { $("cMsg").textContent = ""; try { await api("claude/" + p, {}); $("cState").textContent = "Завершіть крок у Терміналі, а потім натисніть «Перевірити»."; } catch (e) { $("cMsg").textContent = e.message; } };
+const player = new Audio(); let playing = "", readySamples = [], voiceStyle = "";
+player.onended = player.onpause = () => { playing = ""; if ($("mListen").classList.contains("on")) drawVoices(); };
+const heard = () => [...$("voice").options].map(o => info.voices.find(v => v.id === o.value)), jobNow = () => $("go").disabled;
+function drawVoices() {
+  $("lHint").textContent = `Мова: ${info.langs[$("lang").value]}. Кожен голос читає ту саму фразу.${voiceStyle ? ` Манера: «${voiceStyle}».` : ""}`;
+  $("lList").innerHTML = heard().map(v => `<div class="listen ${v.id === $("voice").value ? "on" : ""}"><button class="ghost play" data-play="${esc(v.id)}" aria-label="${playing === v.id ? "Зупинити" : "Послухати"} ${esc(v.name)}">${playing === v.id ? "■" : "▶"}</button><div><b>${esc(v.name)}</b><span class="hint">${esc(v.about || (v.kind === "clone" ? "ваш голос" : ""))}${readySamples.includes(v.id) ? "" : " · пробу ще не створено"}</span></div><button class="ghost" data-take="${esc(v.id)}">${v.id === $("voice").value ? "Обрано" : "Обрати"}</button></div>`).join("");
+  $("lAll").hidden = heard().every(v => readySamples.includes(v.id)); $("lAll").disabled = jobNow();
+  $("lList").querySelectorAll("[data-play]").forEach(b => { b.disabled = jobNow() && !readySamples.includes(b.dataset.play); b.onclick = () => playing === b.dataset.play ? player.pause() : readySamples.includes(b.dataset.play) ? play(b.dataset.play) : makeSamples([b.dataset.play], b.dataset.play); });
+  $("lList").querySelectorAll("[data-take]").forEach(b => b.onclick = () => { $("voice").value = b.dataset.take; showStyle(); drawVoices(); });
+}
+async function play(id) {
+  player.pause(); player.src = "/api/sample.wav?" + new URLSearchParams({ voice:id, lang:$("lang").value, style:voiceStyle }); 
+  try { await player.play(); playing = id; $("lMsg").textContent = ""; } catch { $("lMsg").textContent = "Проба готова, натисніть ▶"; } drawVoices();
+}
+async function loadSamples() { readySamples = (await api("samples?" + new URLSearchParams({ lang:$("lang").value, style:voiceStyle }))).ready; drawVoices(); }
+const makeSamples = (ids, first) => { const p = run(() => api("voice/sample", { voices:ids, lang:$("lang").value, style:voiceStyle }), async () => { await loadSamples(); $("lMsg").textContent = "Готово, натисніть ▶"; if (first) play(first); }); return p; };
+$("lAll").onclick = () => makeSamples(heard().map(v => v.id));
+$("openListen").onclick = async () => { voiceStyle = $("vstyle").value.trim().slice(0, 300); $("lMsg").textContent = jobNow() ? "Зараз іде інше завдання. Нові проби можна створити після нього." : ""; $("mListen").classList.add("on"); await loadSamples(); };
+new MutationObserver(() => { if (!$("mListen").classList.contains("on")) player.pause(); }).observe($("mListen"), { attributes:true, attributeFilter:["class"] });
 $("openVoice").onclick = () => $("mVoice").classList.add("on"); $("mBig").onclick = () => $("mBig").classList.remove("on");
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest(".modal").classList.remove("on"));
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".modal").forEach(m => m.classList.remove("on")); });

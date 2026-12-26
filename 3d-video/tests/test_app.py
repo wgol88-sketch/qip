@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -58,6 +59,29 @@ class App(unittest.TestCase):
 
     def probe(self, f, what):
         return subprocess.run(["ffprobe", "-v", "error", "-show_entries", what, "-of", "csv=p=0:nk=1", str(f)], capture_output=True, text=True).stdout.replace(",\n", "\n").split()
+
+
+class Voices(App):
+    PORT = 8765
+
+    def test_samples(self):
+        """Проба створюється раз, прослуховується й залежить від мови та манери."""
+        ready = lambda **q: self.call("/api/samples?" + urllib.parse.urlencode(q))["ready"]
+        self.assertEqual(ready(lang="de"), [])
+        self.call("/api/voice/sample", {"voices": ["preset:Ryan", "preset:Serena"], "lang": "de"})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertEqual(ready(lang="de"), ["preset:Ryan", "preset:Serena"])
+        self.assertEqual((ready(lang="en"), ready(lang="de", style="Slow")), ([], []))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}/api/sample.wav?voice=preset:Ryan&lang=de") as f:
+            self.assertEqual((f.headers["Content-Type"], f.read(4)), ("audio/wav", b"RIFF"))
+        made = (self.tmp / "state").read_text()
+        self.call("/api/voice/sample", {"voices": ["preset:Ryan"], "lang": "de"})
+        self.assertEqual((self.wait()["error"], (self.tmp / "state").read_text()), ("", made), "готова проба не створюється вдруге")
+        for body in ({"voices": ["preset:Ryan"], "lang": "uk"}, {"voices": ["../x"], "lang": "de"}):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.call("/api/voice/sample", body)
+            self.assertEqual(e.exception.code, 400)
+
 
 class EndToEnd(App):
     PORT = 8766
