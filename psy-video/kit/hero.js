@@ -36,7 +36,7 @@ function line(head, m) { // дуга: усмішка, заплющене око,
   return o;
 }
 
-export function makeHero(K, parent, { skin = '#f0c9a4', top = '#f2a71b', legs = '#27304f', hair = 'curl', hairColor = '#2b2140', coat = false, lid = false, glasses = false, beard = false } = {}) {
+export function makeHero(K, parent, { skin = '#f0c9a4', top = '#f2a71b', legs = '#27304f', hair = 'curl', hairColor = '#2b2140', coat = false, lid = false, glasses = false, beard = false, animal } = {}) {
   const g = K.group(parent), clay = c => K.mat({ color: c, metal: 0, rough: .78 });
   const sk = clay(skin), tp = clay(top), hr = clay(hairColor);
   // ноги, тулуб
@@ -50,8 +50,8 @@ export function makeHero(K, parent, { skin = '#f0c9a4', top = '#f2a71b', legs = 
   const cutA = lid ? Math.PI * .36 : 0, skull = new T.Mesh(new T.SphereGeometry(1, 56, 40, 0, Math.PI * 2, cutA, Math.PI - cutA), sk); skull.scale.set(A, B, C); skull.castShadow = skull.receiveShadow = true; head.add(skull);
   if (lid) sk.side = T.DoubleSide;
   const jaw = K.sphere(head, JAW, sk, [0, -.17, .1]);
-  for (const s of [-1, 1]) K.sphere(head, .12, sk, [s * .61, -.03, 0], { scale: [.6, 1, .8] });
-  const nose = K.sphere(head, .075, sk, [0, -.07, .59]);
+  if (!animal) for (const s of [-1, 1]) K.sphere(head, .12, sk, [s * .61, -.03, 0], { scale: [.6, 1, .8] });
+  const nose = K.sphere(head, .075, animal ? clay('#c4475a') : sk, [0, -.07, .59]);
   // кришка голови: лише для сцени з мозком
   const hinge = K.group(head, [0, B * Math.cos(cutA || 1), -C * Math.sin(cutA || 1)]), hairOn = lid ? K.group(hinge, [0, -B * Math.cos(cutA), C * Math.sin(cutA)]) : head;
   if (lid) { const cap = new T.Mesh(new T.SphereGeometry(1, 56, 20, 0, Math.PI * 2, 0, cutA), sk); cap.scale.set(A, B, C); cap.castShadow = true; hairOn.add(cap); }
@@ -63,6 +63,17 @@ export function makeHero(K, parent, { skin = '#f0c9a4', top = '#f2a71b', legs = 
   if (hair === 'flat') { shell(1.2, 1.05, -.45); K.box(head, [.86, .26, .74], hr, [0, .54, -.06], { r: .1 }); }
   if (hair === 'bald') for (const s of [-1, 1]) K.sphere(head, .2, hr, [s * .55, .05, -.18], { scale: [.6, 1, 1.3] });
   if (beard) { K.sphere(head, .15, hr, [-.12, -.17, .52], { scale: [1.15, .55, .5] }); K.sphere(head, .15, hr, [.12, -.17, .52], { scale: [1.15, .55, .5] }); }
+  if (animal) { // кіт або лев: ті самі емоції, інші вуха, вуса, хвіст
+    const inner = clay('#ffb3b0'), cat = animal === 'cat';
+    for (const s of [-1, 1]) {
+      if (cat) { const e = K.cone(head, .24, .46, sk, [s * .37, .6, 0]); e.rotation.z = -s * .32; const f = K.cone(head, .15, .32, inner, [s * .365, .58, .09]); f.rotation.z = -s * .32; } else { K.sphere(head, .19, sk, [s * .5, .46, .08], { scale: [1, 1, .6] }); K.sphere(head, .11, inner, [s * .5, .46, .17], { scale: [1, 1, .5] }); }
+      for (let i = 0; i < 3; i++) K.rod(head, [s * .3, -.13 - i * .05, .5], [s * .86, -.04 - i * .13, .5], .011, clay('#fff7ea'));
+    }
+    if (!cat) for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2; K.sphere(head, .26, hr, [Math.cos(a) * .66, Math.sin(a) * .66 - .02, -.16], { scale: [1, 1, .8] }); }
+    if (cat) for (const x of [-.13, 0, .13]) K.sphere(head, .05, hr, [x, .5 - Math.abs(x) * .3, .3 + (x ? -.01 : 0)], { scale: [.7, 2, 1] });
+    K.sphere(body, .3, clay('#ffe7c4'), [0, .3, .2], { scale: [.9, 1.15, .85] });
+    g.tail = K.ribbon(body, [[0, .1, -.3], [.5, .1, -.4], [.9, .6, -.4]], .075, sk);
+  }
   if (glasses) { for (const s of [-1, 1]) K.torus(head, .15, .02, clay('#22283c'), [s * .21, .08, .57], { axis: 'z' }); K.rod(head, [-.07, .09, .6], [.07, .09, .6], .017, clay('#22283c')); }
   const ink = '#231a2e', eye = [-1, 1].map(s => ({ s, ball: spot(head, flat(ink)), spark: spot(head, flat('#ffffff')), shut: line(head, flat(ink)), brow: line(head, flat(hair === 'bald' ? ink : hairColor)), blush: spot(head, flat('#ff6a5c', .28)) }));
   const mouth = spot(head, flat('#5b1626')), tongue = spot(head, flat('#ee6f73')), teeth = spot(head, flat('#fff7ea')), lips = line(head, flat(ink));

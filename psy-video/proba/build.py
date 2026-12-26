@@ -8,7 +8,6 @@ import numpy as np
 HERE, WORK, FPS = Path(__file__).resolve().parent, Path(os.environ["PSY_WORK"]), 30
 KIT = HERE.parent / "kit"
 LEAD, GAP = .25, .2
-WAIT = {5, 6}  # кадри зі стоків рендеряться, коли фото вже завантажено
 
 
 def voice():
@@ -45,7 +44,7 @@ class Stage:
     def __init__(self, w=1920, h=1080):
         from playwright.sync_api import sync_playwright
         lines, _, dur, _ = voice()
-        tl = dict(width=w, height=h, lines=lines, duration=dur, feto=len(list((WORK / "media/feto").glob("*.jpg"))), media=json.loads((WORK / "media/media.json").read_text()))
+        tl = dict(width=w, height=h, lines=lines, duration=dur, feto=len(list((WORK / "media/feto").glob("*.jpg"))))
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.p = sync_playwright().start()
@@ -129,8 +128,6 @@ def frames(w, n):
     (WORK / "frames").mkdir(exist_ok=True)
     for k in range(w, round(s.dur * FPS), n):
         f = WORK / "frames" / f"{k:05}.jpg"
-        i = max(j for j, l in enumerate(s.lines) if j == 0 or k / FPS >= l["start"])
-        if i in WAIT and not (WORK / "media" / "ready").exists(): continue
         if not f.exists():
             f.with_suffix(".tmp").write_bytes(s.shot(k / FPS)); f.with_suffix(".tmp").rename(f)
 

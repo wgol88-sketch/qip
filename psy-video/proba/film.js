@@ -24,6 +24,9 @@ export default ({ K, T, root, hero, g, W, H, U, image, tl }) => {
   // ---- порожня студія з одним героєм
   const O = set('solo', '#ff7a5c', '#f0654a'), nico = hero(O, NICO);
 
+  // ---- звірі
+  const pets = { cat: hero(set('cat', '#8f7be0', '#7a66cc'), { animal: 'cat', skin: '#f39a3d', top: '#f39a3d', legs: '#f39a3d', hair: 'none', hairColor: '#c96f1c' }), lion: hero(set('lion', '#19a7a0', '#128d87'), { animal: 'lion', skin: '#f2b94f', top: '#f2b94f', legs: '#f2b94f', hair: 'none', hairColor: '#a8501f' }) };
+
   // ---- кисень
   const X = set('oxy', '#4a5fc1', '#3b4da6'), xn = hero(X, NICO); xn.position.set(-1.35, 0, 0);
   const tank = K.group(X, [1.35, 0, 0]); K.cyl(tank, .95, .22, clay('#27304f'), [0, .11, 0]); K.cyl(tank, .95, .22, clay('#27304f'), [0, 3.1, 0]); K.cyl(tank, .86, 2.8, { color: '#dff3ff', metal: 0, rough: .08, opacity: .22 }, [0, 1.6, 0]); K.sphere(tank, .3, clay('#ffb52e'), [0, 3.3, 0], { scale: [1, .6, 1] });
@@ -67,7 +70,7 @@ export default ({ K, T, root, hero, g, W, H, U, image, tl }) => {
     g.fillText(text, 0, size * .03); g.restore();
   };
   const photo = async (src, q, { zoom = [1.04, 1.14], cx = .5, cy = .5, box = [0, 0, 1, 1] }) => { const im = await image(src), sx = box[0] * im.width, sy = box[1] * im.height, sw = box[2] * im.width, sh = box[3] * im.height, k = Math.max(W / sw, H / sh) * mix(...zoom, sm(q.p, 0, 1)), w = W / k, h = H / k; g.drawImage(im, sx + (sw - w) * cx, sy + (sh - h) * cy, w, h, 0, 0, W, H); };
-  const tag = (t, q) => { const k = pop(q.t, .15); g.textAlign = 'center'; word(t, W / 2, H - 120 * U, 54 * U, { k, bg: '#ffb52e', color: '#231a2e' }); };
+  const tag = (t, q) => { const k = pop(q.t, .15); word(t, W / 2, H - 120 * U, 54 * U, { k, bg: '#ffb52e', color: '#231a2e' }); };
   const Y = '#ffd54a', INK = '#231a2e';
 
   const shots = [
@@ -82,8 +85,7 @@ export default ({ K, T, root, hero, g, W, H, U, image, tl }) => {
       draw: q => { // літера О позіхає
         const a = sm(q.t, 2.7, 3.05), S = 250 * U, text = 'BOSTEZO'; if (q.t < 2.7) return word('¿TE ESTÁ PASANDO?', W / 2, H * .15, 130 * U, { k: pop(q.t, .5) }); const o = .5 + .5 * Math.sin((q.t - 2.7) * 3.2 - 1.2); g.save(); g.globalAlpha = a; g.font = `800 ${S}px Inter`; g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(25,12,45,.4)'; g.shadowBlur = 40 * U;
         const ws = [...text].map(c => g.measureText(c).width), tot = ws.reduce((x, y) => x + y, 0); let x = (W - tot) / 2; const y = H * .27; [...text].forEach((c, i) => { g.save(); g.translate(x, y); if (c === 'O') { const cx = ws[i] / 2, ry = S * (.36 + .1 * o); g.translate(cx, -S * .363 + .1 * S * o); g.beginPath(); g.ellipse(0, 0, ws[i] * .46, ry, 0, 0, 7); g.fillStyle = '#fff'; g.fill(); g.shadowBlur = 0; g.beginPath(); g.ellipse(0, 0, ws[i] * .27, ry * .68, 0, 0, 7); g.fillStyle = '#5b1626'; g.fill(); g.clip(); g.beginPath(); g.ellipse(0, ry * .62, ws[i] * .22, ry * .36, 0, 0, 7); g.fillStyle = '#ee6f73'; g.fill(); } else g.fillText(c, 0, 0); g.restore(); x += ws[i]; }); g.restore(); } },
-    { draw: async q => { await photo(film.gato(q), q, film.gatoLook); tag('TU GATO', q); } },
-    { draw: async q => { await photo(film.guarda(q), q, film.guardaLook); tag('EL VIGILANTE DEL MUSEO', q); } },
+    ...[['cat', '#8f7be0', 'TU GATO'], ['lion', '#19a7a0', 'UN LEÓN']].map(([n, bg, text]) => ({ scene: n, bg, run: q => { const h = pets[n], y = .12 + .88 * sm(q.t, .02, .5) * (1 - .8 * sm(q.p, .86, 1)); h.pose({ ...idle(q.T), yawn: y, brow: .3 }); h.tail.set([[0, .1, -.3], [.5, .08, -.4], [.85, .45 + .1 * Math.sin(q.T * 4), -.4], [.8 + .15 * Math.sin(q.T * 4), .95, -.4]]); return { from: mixv([.5, 1.9, 5.6], [.2, 1.9, 4.5], sm(q.p, 0, 1)), at: [0, 1.62, 0], fov: 34, reach: 3.5 }; }, draw: q => word(text, W / 2, H * .88, 130 * U, { k: pop(q.t, .15), bg: Y, color: INK }) })),
     { draw: async q => { await photo(`/media/feto/${String(1 + Math.min(tl.feto - 1, Math.floor(q.t * 25))).padStart(3, '0')}.jpg`, q, { zoom: [1, 1.12], cx: .5, cy: .45 }); tag('ANTES DE NACER', q); } },
     { scene: 'solo', bg: '#ff7a5c', run: q => { nico.position.set(-2.3, 0, 0); nico.pose({ ...idle(q.T), turn: .5, nod: -.12, look: [.9, .7], brow: .8, smile: -.1, handR: [.3, .98, .5] }); return { from: mixv([.2, 2.1, 8.4], [0, 2.1, 7.4], sm(q.p, 0, 1)), at: [0, 1.95, 0], fov: 32, reach: 5 }; },
       draw: q => { word('?', W * .64, H * .43 + Math.sin(q.t * 2) * 8 * U, 820 * U, { k: pop(q.t, .15, .5), color: '#fff', rot: .06 * Math.sin(q.t * 1.6) }); word('NADIE LO SABE', W * .64, H * .87, 130 * U, { k: pop(q.t, 1.75), bg: INK, color: Y }); } },
@@ -107,7 +109,6 @@ export default ({ K, T, root, hero, g, W, H, U, image, tl }) => {
       draw: q => { word('¿TÚ TAMBIÉN HAS BOSTEZADO?', W / 2, H * .88, 104 * U, { k: pop(q.t, q.d * .5) }); } },
   ];
   const pinkMeshes = []; mind.traverse(o => o.isMesh && pinkMeshes.push(o));
-  const film = { sets, shots, ...tl.media && { } };
-  film.gato = () => tl.media.gato; film.gatoLook = tl.media.gatoLook || {}; film.guarda = () => tl.media.guarda; film.guardaLook = tl.media.guardaLook || {};
+  const film = { sets, shots };
   return film;
 };
