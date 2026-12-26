@@ -11,16 +11,27 @@ const count = (v, k, plain) => { const x = v * k, d = v % 1 ? 1 : 0; return plai
 
 window.boot = async (w, h) => {
   W = w; H = h; U = Math.min(W, H) / 1080; tall = H > W; out = document.createElement('canvas'); out.width = W; out.height = H; g = out.getContext('2d', { alpha: false });
-  await Promise.all(['800 40px Inter', '500 20px Mono'].map(f => document.fonts.load(f, 'AaЖїé')));
+  await Promise.all(['800 40px Inter', '500 20px Mono', 'italic 400 40px Chart', '700 40px Chart'].map(f => document.fonts.load(f, 'AaЖїé')));
 };
 window.load = async s => {
-  S = s; pic = back = null; if (!s.src) return; pic = await image(s.src);
+  S = s; pic = back = null; if (s.map) await chart.load(s, W, H, U); if (!s.src) return; pic = await image(s.src); if (s.map) return;
   if (s.video) return;
   const r = (pic.width / pic.height) / (W / H);
   if (Math.min(r, 1 / r) < .62) { back = document.createElement('canvas'); back.width = W / 8; back.height = H / 8; const b = back.getContext('2d'); b.filter = `blur(${10 * U}px) brightness(.45)`; const k = Math.max(back.width / pic.width, back.height / pic.height) * 1.15; b.drawImage(pic, (back.width - pic.width * k) / 2, (back.height - pic.height * k) / 2, pic.width * k, pic.height * k); }
 };
 
-function photo(p) {
+// портрет на темному тлі, поруч ім'я та роль
+function portrait(p, t) {
+  const q = S.graphic, bw = (tall ? .8 : .36) * W, bh = (tall ? .46 : .78) * H, f = Math.max(bw / pic.width, bh / pic.height) * (1 + .05 * p), x = tall ? W * .1 : W * .09, y = tall ? H * .1 : H * .11, w = pic.width * f, h = pic.height * f, k = ez(t / .6);
+  const b = g.createRadialGradient(x + bw / 2, H / 2, 0, x + bw / 2, H / 2, W * .7); b.addColorStop(0, '#4a3420'); b.addColorStop(1, '#14161b'); g.fillStyle = b; g.fillRect(0, 0, W, H);
+  g.save(); g.globalAlpha = k; g.translate((1 - k) * -50 * U, 0); g.beginPath(); g.rect(x, y, bw, bh); g.clip(); g.drawImage(pic, x + cl(bw / 2 - (S.x ?? .5) * w, bw - w, 0), y + cl(bh * .42 - (S.y ?? .3) * h, bh - h, 0), w, h); g.restore();
+  const X = tall ? x : x + bw + 80 * U, max = W - X - 80 * U, e = ez((t - .3) / .6), role = q.items[0]?.text || ''; g.save(); g.globalAlpha = e; g.translate((1 - e) * 40 * U, 0);
+  const [L, s] = wrap(q.title, 92 * U, max, 3), Y = tall ? y + bh + 150 * U : H / 2 - (L.length - 1) * s * .55; if (role) { g.fillStyle = '#d9dee8'; g.letterSpacing = `${3 * U}px`; fit(role.toUpperCase(), 30 * U, max); g.fillText(role.toUpperCase(), X, Y - s * .95); g.letterSpacing = '0px'; }
+  g.fillStyle = GOLD; font(s); L.forEach((l, i) => g.fillText(l, X, Y + i * s * 1.1)); g.restore();
+}
+function photo(p, t) {
+  if (S.map) { chart.draw(g, t, pic); return; }
+  if (S.graphic?.type === 'person' && pic && !S.video) { portrait(p, t); return; }
   if (!pic) { const q = g.createRadialGradient(W / 2, H * .4, 0, W / 2, H / 2, Math.hypot(W, H) / 2); q.addColorStop(0, '#2b3547'); q.addColorStop(1, '#0c1119'); g.fillStyle = q; g.fillRect(0, 0, W, H); return; }
   if (S.video) { g.drawImage(pic, 0, 0, W, H); return; }
   const e = p, move = S.move % 4;
@@ -43,6 +54,7 @@ function card(w, h, k, side = 'left') {
 const heading = (text, x, y, max) => { g.fillStyle = RED; g.letterSpacing = `${3 * U}px`; fit(text.toUpperCase(), 27 * U, max); g.fillText(text.toUpperCase(), x, y); g.letterSpacing = '0px'; };
 
 const DRAW = {
+  person(q, k) { if (!pic || S.video || S.map) DRAW.place({ ...q, items: [{ sub: q.items[0]?.text }] }, k); },
   place(q, k) { shade(false, .7 * k); const y = H - (S.captions?.length ? (tall ? 560 : 250) : 130) * U, sub = q.items[0]?.sub || q.items[0]?.text || ''; g.globalAlpha = k; g.translate((1 - k) * -40 * U, 0); g.fillStyle = RED; g.fillRect(90 * U, y - 62 * U, 9 * U, (sub ? 118 : 78) * U); g.fillStyle = '#fff'; fit(q.title, 64 * U, W * .8); g.fillText(q.title, 122 * U, y); if (sub) { g.fillStyle = '#d9dee8'; fit(sub, 32 * U, W * .8); g.fillText(sub, 124 * U, y + 50 * U); } },
   stat(q, k, t) { shade(false, .85 * k); const y = H - (S.captions?.length ? (tall ? 600 : 290) : 170) * U, i = q.items[0] || { value: 0 }, year = /^(1[5-9]|20)\d\d$/.test(i.value) && !q.unit; const s = count(i.value, year ? 1 : ez(t / 1.1), year) + (q.unit ? (/^[%°]/.test(q.unit) ? '' : ' ') + q.unit : ''); g.globalAlpha = k; g.fillStyle = GOLD; g.letterSpacing = `${-4 * U}px`; fit(s, 190 * U, W * .84); g.fillText(s, 90 * U, y); g.letterSpacing = '0px'; g.fillStyle = '#fff'; fit(q.title, 46 * U, W * .84); g.fillText(q.title, 98 * U, y + 68 * U); },
   timeline(q, k, t) {
@@ -78,7 +90,7 @@ function captions(t) {
 }
 window.frame = async (n, src) => {
   if (src) pic = await image(src);
-  const t = n / S.fps, d = S.frames / S.fps; g.globalAlpha = 1; g.filter = 'none'; photo(t / d);
+  const t = n / S.fps, d = S.frames / S.fps; g.globalAlpha = 1; g.filter = 'none'; photo(t / d, t);
   const q = S.graphic; if (q && DRAW[q.type] && !(S.chapter && d < 5)) { const from = S.chapter ? 3.3 : S.prev ? -9 : .15, k = ez((t - from) / .45) * (S.next ? 1 : 1 - io((t - d + .3) / .3)); if (k > 0) { g.save(); DRAW[q.type](q, k, S.prev ? t : t - from); g.restore(); } }
   if (S.chapter) chapter(S.chapter, t, d);
   captions(t); if (S.fade) { const f = io((t - d + .8) / .7); if (f > 0) { g.globalAlpha = f; g.fillStyle = '#05080f'; g.fillRect(0, 0, W, H); } }

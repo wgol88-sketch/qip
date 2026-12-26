@@ -350,7 +350,7 @@ class Studio(DocMixin):
         for i, g in enumerate(groups):
             end = groups[i + 1][0]["s"] if i + 1 < len(groups) else p["duration"]
             caps.append({"s": g[0]["s"], "e": min(end, g[-1]["e"] + 0.5), "words": g})
-        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps, "insert": bool(p.get("parent")) and not p.get("final")}
+        return {"width": w, "height": h, "duration": p["duration"], "lines": p["lines"], "captions": caps, "insert": bool(p.get("parent")) and not p.get("final"), **({"hero": True} if p.get("hero") or p.get("model3d") else {})}
 
     # --- 3D-сцена
     def renderer(self, *args):
@@ -363,10 +363,14 @@ class Studio(DocMixin):
         work = d / "work"
         work.mkdir(exist_ok=True)
         (work / "timeline.json").write_text(json.dumps(self.timeline(p), ensure_ascii=False), encoding="utf-8")
-        brain = self.brain(p["model"])
+        if p.get("model3d"):
+            shutil.copy(BASE_DIR / "kit" / "show.js", work / "scene.js")
+        elif p.get("hero"):
+            shutil.copy(d / "hero.js", work / "hero.js")
+        brain = self.doc_brain(p["model"]) if p.get("model3d") else self.brain(p["model"])
 
         def check(code):
-            (work / "scene.js").write_text(code, encoding="utf-8")
+            (work / ("hero.js" if p.get("model3d") else "scene.js")).write_text(code, encoding="utf-8")
             (work / "check.json").unlink(missing_ok=True)
             self.proc = self.renderer("check", work)
             try:
@@ -396,7 +400,10 @@ class Studio(DocMixin):
 
         brief = brain.brief(p["lines"], LANGS[p["lang"]][0], p["aspect"], p.get("facts", ""), p.get("notes", ""))
         old = (d / "scene.js").read_text(encoding="utf-8") if (d / "scene.js").exists() else None
-        if wish:
+        if p.get("model3d"):
+            brain.write_hero(p["title"], p["facts"], p["notes"], p["lines"], check, self.stage, keep, old)
+            p["ready"] = True
+        elif wish:
             p["ready"] = True
             sheets = check(old)["sheets"]
             where = f"It concerns shots[{shot}]: «{p['lines'][shot]['text']}».\n" if shot is not None else ""
@@ -432,12 +439,16 @@ class Studio(DocMixin):
         if count() < total:
             raise VideoError(f"Рендер доробив не все: {count()} з {total}. Натисніть «Продовжити».")
 
+    def scene_code(self, pid):
+        """Код сцени разом зі спільною моделлю: зміна будь-чого потребує нового рендера."""
+        return b"".join(f.read_bytes() for n in ("scene.js", "hero.js") if (f := self.dir(pid) / n).exists())
+
     def frames(self, p):
         d = self.dir(p["id"])
         frames, tl = d / "frames", json.dumps(self.timeline(p), ensure_ascii=False)
         (d / "timeline.json").write_text(tl, encoding="utf-8")
         kit = b"".join(f.read_bytes() for f in sorted((BASE_DIR / "kit").glob("*.js")))
-        key = hashlib.sha256((d / "scene.js").read_bytes() + tl.encode() + kit).hexdigest()
+        key = hashlib.sha256(self.scene_code(p["id"]) + tl.encode() + kit).hexdigest()
         if not (frames / "key").exists() or (frames / "key").read_text() != key:
             shutil.rmtree(frames, ignore_errors=True)
             frames.mkdir()

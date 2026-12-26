@@ -77,7 +77,7 @@
     <div class="row"><div><label class="t" for="lang">Мова відео</label><select id="lang"></select></div>
       <div><label class="t" for="aspect">Кадр</label><select id="aspect"></select></div></div>
     <div><label class="t" for="notes">Побажання до сценарію (необов'язково)</label><input type="text" id="notes" placeholder="Почати з аварії, без жартів"></div>
-<div id="insertBox"><label class="t" for="visuals">Кадри з архівів</label><select id="visuals"><option value="mostly">Переважно відео</option><option value="">Фото й відео порівну</option><option value="video">Лише відео</option></select><div style="height:12px"></div><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
+<div id="insertBox"><label class="t" for="visuals">Кадри з архівів</label><select id="visuals"><option value="mostly">Переважно відео</option><option value="">Фото й відео порівну</option><option value="video">Лише відео</option></select><div style="height:12px"></div><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="most">Майже все, решта карта й фото</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
     <label class="check"><input type="checkbox" id="auto"> Одразу зробити відео, без мого перегляду</label>
     <button class="btn" id="write">Написати сценарій</button>
   </div>
@@ -228,8 +228,8 @@ async function open(id) { closed = null; project = await api("project?id=" + id)
 function renderDoc() {
   const p = project, clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`, wish = $("wish")?.value || "";
   const pic = s => s.insert ? (s.still ? `<img class="pic" src="/api/file?id=${s.insert}&name=${s.still}&v=${p.built || 0}" alt="3D-сцена" loading="lazy">` : '<div class="pic wait">3D-сцена</div>')
-    : !s.media ? `<div class="pic wait">${p.ready ? "без фото" : "фото ще шукається"}</div>` : s.media.photo ? `<img class="pic" src="${media("media/" + s.media.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + s.media.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`;
-  const names = { place:"місце", stat:"число", timeline:"шкала", chips:"плашки", compare:"порівняння", list:"список", quote:"цитата" }, threes = p.shots.filter((s, i) => s.insert && s.insert !== p.shots[i - 1]?.insert), three = threes[0], scene = $("wScene")?.value;
+    : !s.media ? `<div class="pic wait">${s.map ? "морська карта" : p.ready ? "без фото" : "фото ще шукається"}</div>` : s.media.photo ? `<img class="pic" src="${media("media/" + s.media.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + s.media.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`;
+  const names = { place:"місце", stat:"число", timeline:"шкала", chips:"плашки", compare:"порівняння", list:"список", quote:"цитата", person:"портрет" }, threes = p.shots.filter((s, i) => s.insert && s.insert !== p.shots[i - 1]?.insert), three = threes[0], scene = $("wScene")?.value;
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
   const player = p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : "", when = p.built ? new Date(p.built * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
   $("view").innerHTML = `<div class="result">${p.video && p.dirty ? `<div class="old"><b>Кадри змінено, нове відео ще не зібрано</b><details><summary>Попередня версія від ${when}</summary>${player}</details></div>` : player}
@@ -237,7 +237,7 @@ function renderDoc() {
     ${p.video && !p.dirty ? `<span class="hint">Зібрано: ${when}</span>` : ""}
     ${p.dirty ? '<span class="hint">Кадри змінено. Зберіть відео ще раз: переробляться лише вони.</span>' : ""}
     ${polling ? "" : !p.video || p.dirty ? `<button class="btn" id="resume">${p.ready ? "Зібрати відео" : "Продовжити створення"}</button>` : ""}
-    ${!polling && p.ready && p.shots.some(s => !s.insert && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}
+    ${!polling && p.ready && p.shots.some(s => !s.insert && !s.map && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">Claude звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>
@@ -324,7 +324,7 @@ function showTopics(r) {
   ideas = r.topics; closed = project?.id || closed; project = null; loadProjects(); const safe = u => /^https?:/.test(u) ? esc(u) : "#";
   $("view").innerHTML = `<div class="head"><h2>${r.wish ? "Теми: " + esc(r.wish) : "Теми для відео"}</h2><button class="ghost" data-shut>✕ Закрити</button></div><p class="hint">Оберіть одну, і програма заповнить форму. Далі «Написати сценарій».</p><div class="ideas">${ideas.map((t, i) => `<div class="idea"><span class="hint">${esc(info.docFormats[t.format])} · ${PICTURE[t.picture][0]}</span><h3>${esc(t.title)}</h3><div>${esc(t.angle)}</div><ul>${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul><div class="hint"><b>Що пишуть:</b> ${esc(t.written)}</div><div class="hint">${t.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div><button class="btn" data-idea="${i}">Взяти цю тему</button></div>`).join("")}</div>`;
   document.querySelectorAll("[data-idea]").forEach(b => b.onclick = () => {
-    const t = ideas[b.dataset.idea], look = PICTURE[t.picture]; setMode("doc"); $("topic").value = `${t.title} ${t.angle}`; $("format").value = t.format; $("insert3d").value = look[1]; $("visuals").value = look[2]; $("insert3d").onchange?.();
+    const t = ideas[b.dataset.idea], look = PICTURE[t.picture]; setMode("doc"); $("topic").value = `${t.title} ${t.angle}`; $("format").value = t.format; $("insert3d").value = t.format === "cutaway" ? "most" : look[1]; $("visuals").value = look[2]; $("insert3d").onchange?.();
     document.querySelectorAll("[data-idea]").forEach(x => x.textContent = x === b ? "✓ Обрано" : "Взяти цю тему"); $("topic").scrollIntoView({ block:"center" }); $("topic").focus({ preventScroll:true });
   });
 }
@@ -342,7 +342,7 @@ $("go").onclick = async () => {
   if (!await ready()) return;
   run(async () => {
     const m = $("music").files[0];
-    const { id } = await api("create", { mode, visuals:$("visuals").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, look:$("look").value, model:$("model").value,
+    const { id } = await api("create", { mode, visuals:$("visuals").value, format:$("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, look:$("look").value, model:$("model").value,
       captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "" });
     await open(id);
   });
@@ -350,7 +350,8 @@ $("go").onclick = async () => {
 $("stop").onclick = () => api("stop", {});
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $("openKeys").onclick = () => $("mKeys").classList.add("on");
-$("insert3d").onchange = () => $("insertHint").textContent = ["third", "half", "all"].includes($("insert3d").value) ? ($("insert3d").value === "all" ? "Глави приблизно по 3 хвилини, кожна з кількох сцен. Оберіть це до написання сценарію: текст пишеться під анімацію. " : "") + "Кожна сцена до хвилини будується приблизно 5–10 хвилин і витрачає ліміт Claude. Після ліміту натисніть «Продовжити»: готові сцени збережено." : "";
+$("format").onchange = () => { if (mode === "doc" && $("format").value === "cutaway") { $("insert3d").value = "most"; $("insert3d").onchange(); } };
+$("insert3d").onchange = () => $("insertHint").textContent = ["third", "half", "most", "all"].includes($("insert3d").value) ? ($("insert3d").value === "all" ? "Глави приблизно по 3 хвилини, кожна з кількох сцен. Оберіть це до написання сценарію: текст пишеться під анімацію. " : "") + "Кожна сцена до хвилини будується приблизно 5–10 хвилин і витрачає ліміт Claude. Після ліміту натисніть «Продовжити»: готові сцени збережено." : "";
 $("saveKeys").onclick = async () => { try { await api("keys", { pexels_key:$("kP").value, pixabay_key:$("kX").value, contact:$("kC").value.trim(), by_sa:$("bySa").checked }); } catch (e) { return alert(e.message); } $("kP").value = $("kX").value = $("kC").value = ""; await loadInfo($("voice").value); $("mKeys").classList.remove("on"); };
 $("shSearch").onclick = () => editShot({ action:"search", query:$("shQ").value, video:$("shV").checked }); $("shNo").onclick = () => editShot({ action:"nographic" });
 $("shF").onchange = async () => { const f = $("shF").files[0]; if (f) try { editShot({ action:"upload", file:await upload(f) }); } catch (e) { $("shMsg").textContent = e.message; } };

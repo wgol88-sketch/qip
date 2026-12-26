@@ -60,11 +60,11 @@ def parse_chapters(text, split):
     return out
 
 
-def pick_runs(runs, lengths, want, longest=60):
+def pick_runs(runs, lengths, want, longest=60, first=1):
     """Відрізки для 3D без накладань. Перший кадр розділу лишається для його назви, довгі сцени обрізаються."""
     out, busy, total = [], set(), 0
     for r in sorted(runs, key=lambda r: r["from"]):
-        a, b, size = max(1, r["from"]), min(r["to"], len(lengths) - 1), 0
+        a, b, size = max(first, r["from"]), min(r["to"], len(lengths) - 1), 0
         run = []
         for k in range(a, b + 1):
             if k in busy or size + lengths[k] > longest or total + size >= want:
@@ -221,7 +221,7 @@ class DocMixin:
              "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "mostly": body.get("visuals") == "mostly", "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
-             "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "all": 1}.get(body.get("insert3d"), 0), "inserts": [],
+             "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": "cutaway" if body.get("format") == "cutaway" else "",
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
         if body.get("insert3d") == "one" and not 0 <= p["mechanism"] < len(chapters):
             p["mechanism"] = min(1, len(chapters) - 1)
@@ -230,6 +230,8 @@ class DocMixin:
         if src and src.is_file():
             p["music"] = "music" + src.suffix
             shutil.move(src, self.dir(p["id"]) / p["music"])
+        if p["style"]:  # замість стокових кадрів тут морська карта з фото
+            p["mostly"] = p["footage"] = False
         self.save(p)
         self.start(p["id"], self.run_all, p)
         return p["id"]
@@ -242,6 +244,8 @@ class DocMixin:
         if any(q["state"] == "todo" for q in p["inserts"]):
             size = sum(p["shots"][k]["length"] for q in p["inserts"] for k in range(q["from"], q["to"] + 1))
             self.log(f"3D-сцен: {len(p['inserts'])}, разом {int(size // 60)} хв {int(size % 60)} с.")
+            if p.get("style") == "cutaway" and "hero" not in p:
+                self.build_hero(p)
         for n, q in enumerate(p["inserts"]):
             if q["state"] == "todo":
                 self.prefix = f"3D-сцена {n + 1} з {len(p['inserts'])}. " if len(p["inserts"]) > 1 else ""
@@ -329,12 +333,23 @@ class DocMixin:
             c, idx = p["chapters"][i], [k for k, s in enumerate(p["shots"]) if s["ch"] == i]
             lengths = [p["shots"][k]["length"] for k in idx]
             want = 25 if i == p["mechanism"] else max(12, sum(lengths) * p["share"]) if p.get("share") else 0
-            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want, p.get("footage", False))
-            plan = out["shots"] + [{"show": p["shots"][k]["text"], "video": False, "queries": [], "graphic": None} for k in idx[len(out["shots"]):]]
+            chart = p.get("style") == "cutaway"
+            out = brain.plan_shots(p["title"], c["title"], [p["shots"][k] for k in idx], LANGS[p["lang"]][0], p["notes"], want, p.get("footage", False), chart, chart and not i)
+            if chart:  # довгий уривок стає кількома сценами
+                want *= 1.1
+                out["models"] = [{"from": a + r["from"], "to": b + r["from"]} for r in out["models"] if 0 <= r["from"] <= r["to"] for a, b in cut_scenes([p["shots"][k] for k in idx[r["from"]:r["to"] + 1]], 55)]
+            plan = out["shots"] + [{"show": p["shots"][k]["text"], "video": False, "queries": [], "graphic": None, "subject": "", "map": None} for k in idx[len(out["shots"]):]]
             with self.lock:
                 for k, x in zip(idx, plan):
-                    p["shots"][k].update(show=x["show"][:400], video=x["video"] or p.get("footage", False), queries=[q[:120] for q in x["queries"]][:3], graphic=self.clean_graphic(x["graphic"]))
-                for n, (a, b) in enumerate(pick_runs(out["models"], lengths, want)[:1 if i == p["mechanism"] else None] if want else []):
+                    p["shots"][k].update(show=x["show"][:400], video=x["video"] or p.get("footage", False), queries=[q[:120] for q in x["queries"]][:3], graphic=self.clean_graphic(x["graphic"]), subject=x.get("subject", "")[:80])
+                    if chart:
+                        s, m = p["shots"][k], self.clean_map(x.get("map"))
+                        s["map"], s["video"] = m, False
+                        if m and s["graphic"] and s["graphic"]["type"] in ("place", "person"):
+                            s["graphic"] = None  # назви вже стоять на карті
+                        if m and not m["photo"]:
+                            s["media"] = None
+                for n, (a, b) in enumerate(pick_runs(out["models"], lengths, want, first=0 if chart and not i else 1)[:1 if i == p["mechanism"] else None] if want else []):
                     p["inserts"].append({"id": f"{p['id']}-{i:02}{n}", "from": idx[a], "to": idx[b], "state": "todo"})
                 p["inserts"].sort(key=lambda q: q["from"])
                 c["planned"] = True
@@ -345,14 +360,47 @@ class DocMixin:
         self.stage("")
 
     @staticmethod
+    def clean_map(m):
+        """Лише справжні координати. Без місць карта не малюється."""
+        good = lambda q: -80 <= q["lat"] <= 83 and -180 <= q["lon"] <= 180
+        places = [{**q, "name": q["name"][:40]} for q in (m or {}).get("places", []) if good(q) and q["name"].strip()][:5]
+        route = [q for q in (m or {}).get("route", []) if good(q)][:12]
+        return {"photo": bool(m["photo"]), "places": places, "route": route if len(route) > 1 else []} if places else None
+
+    @staticmethod
     def clean_graphic(g):
         """Порожня чи неповна інфографіка гірша за її відсутність."""
         if not g or g["type"] == "none":
             return None
         items, kind = g["items"][:7], g["type"]
-        need = {"place": bool(g["title"]), "stat": bool(items and items[0]["value"] and g["title"]), "quote": bool(g["title"]), "chips": len(items) > 1,
+        need = {"place": bool(g["title"]), "person": bool(g["title"]), "stat": bool(items and items[0]["value"] and g["title"]), "quote": bool(g["title"]), "chips": len(items) > 1,
                 "timeline": bool(items) and g["end"] > g["start"] and 0 <= g["active"] < len(items), "compare": len(items) > 1 and any(i["value"] > 0 for i in items), "list": len(items) > 1}
         return {**g, "items": items} if need.get(kind) else None
+
+    # --- спільна модель
+    def build_hero(self, p):
+        """Модель машини будується один раз, усі сцени беруть її готовою."""
+        from studio import VideoError
+        views = ["The whole machine from the side, closed. Proportions and outline are right, it is recognisable at once.", "The whole machine from three-quarter above, closed. The shell is smooth, deck details are in place.",
+                 "The part that makes this machine strange, close.", "The whole machine from the side with its near shell open: every compartment in its place, nothing sticks out."]
+        views += [f"Compartments, group {n} of 4 from bow to stern, open: each is recognisable by its own equipment, crew stand on the floor, nothing floats." for n in range(1, 5)]
+        d = self.dir(p["id"] + "-99999")
+        d.mkdir(parents=True, exist_ok=True)
+        sub = {"id": p["id"] + "-99999", "parent": p["id"], "created": time.time(), "title": p["title"], "lang": "en", "aspect": "16:9", "model": p["model"], "captions": False, "notes": p["notes"], "model3d": True,
+               "facts": (p["facts"] + "\n\nNarration of the film:\n" + p["text"])[:40000], "duration": 16.0, "words": [], "lines": [{"text": v, "start": n * 2.0, "length": 2.0} for n, v in enumerate(views)]}
+        self.log("Будую одну модель на весь фільм. Це найдовша сцена, зате далі машина всюди однакова.")
+        self.prefix = "Спільна модель. "
+        try:
+            self.scene(sub)
+            p["hero"] = True
+        except (BrainError, VideoError) as e:
+            if self.cancelled.is_set() or "Ліміт" in str(e) or "Google Chrome" in str(e):
+                raise
+            self.log(f"⚠️ Спільна модель не вдалася, кожна сцена збудує машину сама. {e}")
+            p["hero"] = False
+        finally:
+            self.prefix = ""
+        self.save(p)
 
     # --- 3D-вставка
     def build_insert(self, p, q):
@@ -373,11 +421,20 @@ class DocMixin:
                              "Show the whole of it for a moment with the compartment of this chapter lit, then move in and stay close. Build only this compartment in detail; the others stay simple. "
                              "The crew are the same few figures in the same colours in every scene, at their stations and with something in their hands, never standing idle.")
         # той самий корабель має виглядати однаково в усіх сценах: перша сцена є зразком, остання показує, до чого дійшли
+        if p.get("hero"):
+            code = self.dir(p["id"] + "-99999") / "scene.js"
+            shutil.copy(code, self.dir(sub["id"]) / "hero.js")
+            sub["hero"] = True
+            sub["notes"] += ("\nThe master model of the machine is ready. `const h = K.hero(parent)` builds it and returns { group, parts, compartments, key, length, vars, apply }. Always use it for this machine; never rebuild, restyle or rescale it. "
+                             "Return `parts: { ...h.parts, hero: h.group, ...yours }`, `vars: { ...h.vars, ...yours }` and call `h.apply(v, t)` first in your apply. `open: 1` removes its near shell; move or tilt the whole with h.group. "
+                             "Build only what this scene adds: the sea around it, other ships, crew actions, shells, smoke, the enlarged detail being explained. Under water hide the sea surface or keep it above. "
+                             "Alternate between the machine whole, one compartment and one detail; when a number is spoken, show it with `big` including its unit, at most twice per scene."
+                             f"\nIts source, for names, sizes and positions:\n```js\n{code.read_text(encoding='utf-8')}```")
         ready = [f for x in p["inserts"] if x["state"] == "ready" and (f := self.dir(x["id"]) / "scene.js").exists()]
         if ready:
             sub["notes"] += ("\nEarlier scenes of the same film are below; the first one is the master. When the same object, room or person appears again, reuse its builder functions, proportions, colours and light, so viewers recognise it. "
                              "Build new sets, camera moves and events for these lines; do not repeat earlier shots.")
-            for f in dict.fromkeys([ready[0], ready[-1]]):
+            for f in dict.fromkeys([ready[-1]] if p.get("hero") else [ready[0], ready[-1]]):
                 sub["notes"] += f"\n```js\n{f.read_text(encoding='utf-8')}```"
         try:
             self.scene(sub)
@@ -403,7 +460,7 @@ class DocMixin:
             lib = json.loads(f.read_text(encoding="utf-8"))
         else:
             self.stage("Claude складає список фото для фільму")
-            lib = {"queries": [q.strip()[:80] for q in brain.shelf(p["title"], [s.get("show", "")[:120] for s in p["shots"]]) if q.strip()][:24], "items": {}}
+            lib = {"queries": [q.strip()[:80] for q in brain.shelf(p["title"], [s.get("show", "")[:120] for s in p["shots"] if "media" not in s], list(dict.fromkeys(s["subject"] for s in p["shots"] if s.get("subject") and "media" not in s))[:30]) if q.strip()][:40], "items": {}}
             for s in p["shots"]:  # раніше тут стояли випадкові найближчі фото
                 if s.pop("weak", None):
                     s.pop("media", None)
@@ -450,7 +507,7 @@ class DocMixin:
         def go():
             old = {}
             for k, s in enumerate(p["shots"]):
-                if k in inside or s.get("own") or not s.get("media") and "media" not in s:
+                if k in inside or s.get("own") or s.get("map") and not s["map"]["photo"] or not s.get("media") and "media" not in s:
                     continue
                 now = s.pop("media") or {}
                 old[k] = now.get("id")
@@ -650,7 +707,7 @@ class DocMixin:
         shots, words = p["shots"], [x for c in p["chapters"] for x in c["words"]]
         total = round(p["duration"] * FPS)
         edges = [round(s["start"] * FPS) for s in shots] + [total]
-        style = hashlib.sha256((BASE_DIR / "kit" / "doc.js").read_bytes()).hexdigest()
+        style = hashlib.sha256(b"".join((BASE_DIR / "kit" / n).read_bytes() for n in ("doc.js", "map.js"))).hexdigest()
         caps = []
         for g in caption_groups(words) if p["captions"] else []:
             caps.append({"s": g[0]["s"], "e": g[-1]["e"] + .4, "words": g})
@@ -664,7 +721,7 @@ class DocMixin:
             q = inside.get(k)
             if q:
                 sub = self.load(q["id"])
-                scene = hashlib.sha256((self.dir(q["id"]) / "scene.js").read_bytes()).hexdigest()
+                scene = hashlib.sha256(self.scene_code(q["id"])).hexdigest()
                 spec = {"inserted": q["id"], "frames": edges[q["to"] + 1] - start, "scene": scene, "captions": p["captions"]}
                 sounds += [{"kind": x["kind"], "at": x["at"] + start / FPS} for x in sub.get("sounds", [])]
                 k = q["to"]
@@ -673,6 +730,9 @@ class DocMixin:
                 before, after = shots[k - 1] if k else {}, shots[k + 1] if k + 1 < len(shots) else {}
                 spec = {"frames": edges[k + 1] - start, "file": m and m["file"], "video": bool(m and not m["photo"]), "duration": m and m.get("duration"), "x": m and m["x"], "y": m and m["y"],
                         "move": k, "lang": p["lang"], "graphic": g, "fade": k == len(shots) - 1}
+                if s.get("map"):
+                    was = before.get("map") if k - 1 not in inside and before.get("ch") == s["ch"] else None
+                    spec["map"] = {"places": s["map"]["places"], "route": s["map"]["route"], **({"from": {**was, "photo": bool(before.get("media"))}} if was else {})}
                 if g and k - 1 not in inside and same_graphic(before.get("graphic"), g):
                     spec["prev"] = {"active": before["graphic"]["active"]}
                 elif g:
@@ -749,7 +809,7 @@ class DocMixin:
     def swap(self, p):
         """Сама заміна фото на відео; після зупинки продовжується з того самого кадру."""
         brain, inside, shots = self.doc_brain(p["model"]), self.inserted(p), p["shots"]
-        photos = [k for k, s in enumerate(shots) if k not in inside and not s.get("own") and (not s.get("media") or s["media"]["photo"] and s["media"]["source"] != "Свій файл")]
+        photos = [k for k, s in enumerate(shots) if k not in inside and not s.get("own") and not s.get("map") and (not s.get("media") or s["media"]["photo"] and s["media"]["source"] != "Свій файл")]
         if "moving" not in p:
             plan = {}
             for at in range(0, len(photos), 60):
@@ -832,7 +892,7 @@ class DocMixin:
         out["chapters"] = [{"title": c["title"], "start": c.get("start")} for c in p["chapters"]]
         out["ready"] = "shots" in p and all("media" in s or k in inside for k, s in enumerate(p["shots"])) and all("planned" in c for c in p["chapters"])
         out["shots"] = [{"ch": s["ch"], "text": s["text"], "start": s["start"], "media": s.get("media"), "weak": bool(s.get("weak")), "show": s.get("show"), "query": (s.get("queries") or [""])[0],
-                         "graphic": s["graphic"]["type"] if s.get("graphic") else None, "insert": inside[k]["id"] if k in inside else None,
+                         "graphic": s["graphic"]["type"] if s.get("graphic") else None, "map": bool(s.get("map")), "insert": inside[k]["id"] if k in inside else None,
                          "options": [{x: o.get(x) for x in ("id", "thumb", "photo", "source", "name")} for o in s.get("options", [])]} for k, s in enumerate(p.get("shots", []))]
         for q in p["inserts"]:
             if q["state"] == "ready":

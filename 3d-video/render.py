@@ -36,7 +36,7 @@ class Files(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = unquote(self.path.split("?")[0]).lstrip("/")
-        own = name == "scene.js" or name.startswith(("media/", "segs/"))
+        own = name in ("scene.js", "hero.js") or name.startswith(("media/", "segs/"))
         f = (self.folder / name if own else KIT / name).resolve()
         ok = f.is_file() and (self.folder.resolve() if own else KIT) in f.parents
         body = f.read_bytes() if ok else b""

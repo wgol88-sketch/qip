@@ -3,7 +3,7 @@ import * as T from 'three';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { makeKit, reseed } from './kit.js';
 
-const fail = (where, e) => { throw new Error(`${where}: ${e && e.message || e}` + (e && e.stack ? '\n' + e.stack.split('\n').filter(l => l.includes('scene.js')).slice(0, 3).join('\n') : '')); };
+const fail = (where, e) => { throw new Error(`${where}: ${e && e.message || e}` + (e && e.stack ? '\n' + e.stack.split('\n').filter(l => /scene\.js|hero\.js/.test(l)).slice(0, 3).join('\n') : '')); };
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ss = (x, a, b) => { x = cl((x - a) / Math.max(1e-6, b - a)); return x * x * x * (x * (x * 6 - 15) + 10); }, mix = (a, b, k) => a + (b - a) * k;
 const LOOKS = {
   studio: { bg: ['#22314d', '#111b30', '#070b15'], key: 2.5, fill: .7, rim: 1.2, env: .45, keyC: 0xfff0dc, exp: 1.05 },
@@ -25,6 +25,16 @@ window.boot = async (sceneUrl, tl) => {
   key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -.0004; S.add(key, key.target, fill, fill.target, rim, rim.target);
 
   reseed(); const state = { ground: null }, K = makeKit(root, state);
+  if (tl.hero) { // спільна модель фільму
+    const make = (await import('/hero.js').catch(e => fail('hero', e))).default;
+    K.hero = (parent = root) => {
+      reseed(); let h; try { h = make(K, parent); } catch (e) { fail('hero', e); }
+      if (!h?.group?.isObject3D || !h.parts || typeof h.apply !== 'function' || typeof h.vars?.open !== 'number') throw new Error('hero: модуль має повернути { group, parts, compartments, key, vars: { open }, apply }');
+      if (!(h.compartments?.length >= 3)) throw new Error('hero: compartments має містити щонайменше 3 назви з parts');
+      for (const n of [...h.compartments, h.key]) if (!h.parts[n]) throw new Error(`hero: немає parts.${n}`);
+      return h;
+    };
+  }
   let film; try { film = (await import(sceneUrl)).default(K); } catch (e) { fail('create', e); }
   if (!film || !Array.isArray(film.shots)) throw new Error('create: модуль має повернути { parts, vars, apply, shots }');
   const parts = film.parts || {}, vars = film.vars || {}, shots = film.shots;

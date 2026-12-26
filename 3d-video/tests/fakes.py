@@ -90,7 +90,7 @@ elif "The narration is cut into" in text:
     n = int(re.search(r"cut into (\d+) shots", text).group(1)); a = count("plan")
     day = [I("Reveille", 6), I("Taps", 22)]
     gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
-    out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3]} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
+    out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3], "subject": "USS Ship", **({"map": {"photo": i % 2 == 0, "places": [{"name": "Kiel", "lat": 54.3, "lon": 10.1, "kind": "city"}, {"name": "X", "lat": 999, "lon": 0, "kind": "city"}], "route": []}} if "antique sea chart" in text else {})} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
 elif "Library of" in text and "Planned picture" in text:
     count("match")
     rows = [int(x) for x in re.findall(r"^(\d+): \"", text, re.M)]
@@ -116,11 +116,24 @@ elif text.startswith("Edit this narration"):
     out = {"script": "In today's world, lifts hold you up. It was shown in 1854. Everybody clapped." if count("edit") == 1 else "They paid 999 dollars."}
 elif text.startswith("Compare"):
     out = {"claims": [{"claim": "Everybody clapped", "problem": "Немає в джерелах", "fixed": "The platform stayed exactly where it was, high above the crowd."}], "fixed": "In today's world, lifts hold you up. It was shown in 1854. The platform stayed exactly where it was, high above the crowd."}
+elif "This module is not a film" in text and "contact sheets" not in text:
+    count("hero")
+    out = """```js
+export default function hero(K, parent) {
+  const group = K.group(parent), parts = {};
+  for (const [i, n] of ['bow', 'middle', 'stern'].entries()) { parts[n] = K.group(group); K.box(parts[n], [1.8, 1, 1], ['brass', 'steel', 'red'][i], [2 - i * 2, 1, 0]); }
+  parts.shell = K.box(group, [6, 1.4, .1], 'navy', [0, 1, .7]); parts.gun = K.cyl(group, .1, 2, 'steel', [0, 2, 0], { axis: 'x' });
+  return { group, parts, compartments: ['bow', 'middle', 'stern'], key: 'gun', length: 1, vars: { open: 0 }, apply(v) { parts.shell.visible = v.open < .5; } };
+}
+```"""
 elif "Answer with one ```js" in text:
     count("build")
     code = Path(os.environ["FAKE_SCENE"]).read_text()
     if "insert in a photographic documentary" in text:  # уривок має два кадри, а не три
         code = re.sub(r",\s*\{ view: \{ on: \['spring'\].*", " ] };\n}\n", code, flags=re.S)
+    if "const h = K.hero(parent)" in text:
+        assert "parts.shell" in text; count("with-hero")
+        code = code.replace("const car = K.group(K.root),", "const h = K.hero(K.root), car = h.group,")
     out = "Here:\n```js\n" + code + "```"
 elif "fails with this error" in text:
     assert "parts.nope" in text and not images, text[-400:]

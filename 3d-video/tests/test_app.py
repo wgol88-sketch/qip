@@ -316,6 +316,27 @@ class ManyScenes(App):
         n = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(d / pid / "video.mp4")], capture_output=True, text=True).stdout
         self.assertAlmostEqual(int(n.strip(",\n")) / 30, p["duration"], delta=.1)
 
+    def test_cutaway(self):
+        """«Машина в розрізі»: одна модель на всі сцени, решта кадрів на морській карті."""
+        text = "\n\n".join(f"# Part {i}\nDOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them." for i in (1, 2))
+        pid = self.call("/api/create", {"mode": "doc", "format": "cutaway", "insert3d": "most", "text": text, "title": "Doc", "lang": "en", "voice": "preset:Ryan", "visuals": "mostly", "aspect": "16:9"})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        d = self.tmp / "video" / "projects"
+        p = json.loads((d / pid / "project.json").read_text())
+        said = lambda x: (self.tmp / "state.claude").read_text().split("\n").count(x)
+        self.assertEqual((said("hero"), p["hero"]), (1, True))
+        ready = [q for q in p["inserts"] if q["state"] == "ready"]
+        self.assertTrue(ready)
+        self.assertEqual(said("with-hero"), len(p["inserts"]))
+        for q in ready:
+            self.assertEqual((d / q["id"] / "hero.js").read_text(), (d / f"{pid}-99999" / "scene.js").read_text())
+        inside = {k for q in ready for k in range(q["from"], q["to"] + 1)}
+        outside = [s for k, s in enumerate(p["shots"]) if k not in inside]
+        self.assertTrue(outside and all([x["name"] for x in s["map"]["places"]] == ["Kiel"] and (bool(s["media"]) is False or s["map"]["photo"]) for s in outside))
+        self.assertTrue(p["video"])
+        self.assertEqual([x["id"] for x in self.call("/api/projects")].count(pid + "-99999"), 0)
+
     def test_mostly_video(self):
         """«Переважно відео»: частина фото замінюється ще до монтажу."""
         text = "# Part 1\nDOC part 1 opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."
