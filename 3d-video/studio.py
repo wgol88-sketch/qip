@@ -16,6 +16,7 @@ from style import join_abbr
 from docstudio import DocMixin
 from sound import write_bed
 from tts_worker import RATE, read_wav, write_wav
+from voices import cast, engine, speaks
 
 BASE_DIR = Path(__file__).resolve().parent
 VIDEO_DIR = Path(os.environ.get("VIDEO3D_HOME", Path.home() / "Movies" / "3D-video"))
@@ -29,7 +30,7 @@ SIZES = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
 LANGS = {
     "en": ("English", "english"), "es": ("Español", "spanish"), "de": ("Deutsch", "german"),
     "ru": ("Русский", "russian"), "fr": ("Français", "french"), "it": ("Italiano", "italian"),
-    "pt": ("Português", "portuguese"), "uk": ("Українська", None),
+    "pt": ("Português", "portuguese"), "uk": ("Українська", None), "sv": ("Svenska", None),
 }
 SAMPLES = {
     "en": "Every machine hides a story. Tonight, we open this one and look inside.",
@@ -39,6 +40,7 @@ SAMPLES = {
     "fr": "Chaque machine cache une histoire. Ce soir, nous ouvrons celle-ci pour regarder dedans.",
     "it": "Ogni macchina nasconde una storia. Stasera apriamo questa e guardiamo dentro.",
     "pt": "Cada máquina esconde uma história. Hoje abrimos esta e olhamos por dentro.",
+    "sv": "Varje maskin döljer en historia. I kväll öppnar vi den här och tittar in.",
     "uk": "Кожна машина приховує історію. Сьогодні ми відкриємо цю й зазирнемо всередину.",
 }
 PRESETS = [
@@ -51,6 +53,14 @@ PRESETS = [
     {"id": "preset:Serena", "name": "Serena", "kind": "preset", "speaker": "Serena", "about": "жіночий, теплий, м'який"},
     {"id": "say:Lesya", "name": "Lesya: українська, системний голос macOS", "kind": "say", "speaker": "Lesya"},
 ]
+
+def speed_of(body):
+    """Швидкість голосу: від 0,8 до 1,25."""
+    try:
+        return round(min(1.25, max(.8, float(body.get("speed") or 1))), 2)
+    except (TypeError, ValueError):
+        return 1
+
 
 class VideoError(Exception):
     pass
@@ -149,7 +159,7 @@ class Studio(DocMixin):
                 own.append(json.loads(f.read_text(encoding="utf-8")))
             except Exception:
                 continue
-        return sorted(own, key=lambda v: v["name"]) + PRESETS
+        return sorted(own, key=lambda v: v["name"]) + cast() + PRESETS
 
     def voice(self, vid):
         v = next((v for v in self.voices() if v["id"] == vid), None)
@@ -241,14 +251,22 @@ class Studio(DocMixin):
     def sample(self, vid, lang, style):
         """Файл проби голосу. Інша мова або манера означає інший файл."""
         v = self.voice(vid)
-        if lang not in SAMPLES or (v["kind"] == "say") != (lang == "uk"):
+        if lang not in SAMPLES or not speaks(v, lang):
             raise VideoError("Цей голос не говорить обраною мовою.")
-        style = (style or "").strip()[:300] if v["kind"] == "preset" else ""
+        style = (style or "").strip()[:300] if v["kind"] in ("preset", "cast") else ""
         name = hashlib.sha1(json.dumps([vid, lang, style, SAMPLES[lang]]).encode()).hexdigest()[:20]
-        return VIDEO_DIR / "samples" / f"{name}.wav", {**v, "style": style}
+        v = {**v, "style": style}
+        if v["kind"] == "cast":
+            base = lang if engine(lang) == "qwen" else "en"  # образ створює Qwen, тому його зразок мовою, яку вона знає
+            design = v["design"] + (f" Delivery: {style}." if style else "")
+            ref = hashlib.sha1(json.dumps([design, SAMPLES[base]]).encode()).hexdigest()[:20]
+            v.update(design=design, ref_audio=str(VIDEO_DIR / "cast" / f"{ref}.wav"), ref_text=SAMPLES[base], ref_language=LANGS[base][1], ref_lang=base)
+        elif v["kind"] == "clone":
+            v["ref_lang"] = v.get("lang")
+        return VIDEO_DIR / "samples" / f"{name}.wav", v
 
     def samples_ready(self, lang, style):
-        return [v["id"] for v in self.voices() if (v["kind"] == "say") == (lang == "uk") and self.sample(v["id"], lang, style)[0].exists()]
+        return [v["id"] for v in self.voices() if speaks(v, lang) and self.sample(v["id"], lang, style)[0].exists()]
 
     def make_samples(self, ids, lang, style):
         todo = []
@@ -257,8 +275,9 @@ class Studio(DocMixin):
             if not f.exists():
                 todo.append({**v, "out": str(f)})
         if todo:
-            (VIDEO_DIR / "samples").mkdir(parents=True, exist_ok=True)
-            self.worker({"mode": "samples", "voices": todo, "sample": SAMPLES[lang], "language": LANGS[lang][1]}, "Готую проби голосів")
+            for name in ("samples", "cast"):
+                (VIDEO_DIR / name).mkdir(parents=True, exist_ok=True)
+            self.worker({"mode": "samples", "voices": todo, "sample": SAMPLES[lang], "lang": lang, "engine": engine(lang), "language": LANGS[lang][1]}, "Готую проби голосів")
 
     def design_voice(self, description, lang):
         if not LANGS[lang][1]:
@@ -285,10 +304,15 @@ class Studio(DocMixin):
     # --- голос
     def speak(self, p, sentences, folder, label):
         v = dict(p["voice"])
-        if v["kind"] != "say" and not LANGS[p["lang"]][1]:
-            raise VideoError("Qwen3-TTS не підтримує українську. Оберіть голос Lesya.")
+        if not speaks(v, p["lang"]):
+            raise VideoError("Цей голос не говорить мовою відео. Оберіть інший.")
         v["style"] = p.get("voice_style", "")
-        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+        if v["kind"] == "cast":
+            self.make_samples([v["id"]], p["lang"], v["style"])
+            v = {**self.sample(v["id"], p["lang"], v["style"])[1], "kind": "clone"}
+        elif v["kind"] == "clone":
+            v["ref_lang"] = v.get("lang")
+        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "engine": engine(p["lang"]), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
 
     def narrate(self, p):
         d = self.dir(p["id"])
@@ -473,6 +497,12 @@ class Studio(DocMixin):
         return self.render(p)
 
     def write_script(self, body):
+        """Швидший голос встигає більше слів, тому текст рахується з урахуванням швидкості."""
+        speed = speed_of(body)
+        s = self.write_text({**body, "seconds": round(body["seconds"] * speed)})
+        return {**s, "seconds": round(s["seconds"] / speed)}
+
+    def write_text(self, body):
         lang = body["lang"]
         if body.get("mode") == "doc":
             return self.write_long(body)
@@ -510,7 +540,7 @@ class Studio(DocMixin):
                 raise VideoError("Зачекайте: ще виконується попереднє завдання.")
         p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "created": time.time(), "title": (body.get("title") or sentences[0]).strip()[:90],
              "text": text, "lang": lang, "aspect": body.get("aspect") if body.get("aspect") in SIZES else "16:9", "voice": self.voice(body.get("voice")),
-             "voice_style": (body.get("voice_style") or "").strip()[:300], "model": body.get("model") if body.get("model") in MODELS else "opus",
+             "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "sentences": sentences,
              "facts": str(body.get("facts") or "")[:20000], "description": str(body.get("description") or "")[:3000],
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:30]}

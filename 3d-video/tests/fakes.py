@@ -14,8 +14,9 @@ import numpy as np
 from types import SimpleNamespace
 from tts_worker import read_wav
 class M:
-    def generate(self, text, lang_code="auto", voice=None, instruct=None, ref_audio=None, ref_text=None):
-        assert voice or instruct or (ref_audio and ref_text)
+    def generate(self, text, lang_code="auto", voice=None, instruct=None, ref_audio=None, ref_text=None, exaggeration=0, cfg_weight=0):
+        assert (lang_code == "sv" and os.path.exists(ref_audio)) if "chatterbox" in self.name else instruct if "Design" in self.name else (voice or (ref_audio and ref_text)) and lang_code != "sv"
+        print(self.name, file=open(os.environ["FAKE_STATE"] + ".models", "a"))
         n = os.environ["FAKE_STATE"]; k = int(open(n).read() or 0) if os.path.exists(n) else 0; open(n, "w").write(str(k + 1))
         said = "completely different words here" if k == 1 else text   # друга спроба навмисно невдала
         f = tempfile.mktemp(suffix=".wav")
@@ -24,7 +25,8 @@ class M:
         a = np.interp(np.arange(0, len(a), sr / 24000), np.arange(len(a)), a)
         open(os.environ["FAKE_STATE"] + ".said", "w").write(said)
         yield SimpleNamespace(audio=a)
-def load_model(name): return M()
+def load_model(name):
+    m = M(); m.name = name; return m
 ''',
     "mlx_audio/stt/utils.py": '''
 import os

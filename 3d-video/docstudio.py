@@ -183,7 +183,7 @@ class DocMixin:
         return s
 
     def create_doc(self, body):
-        from studio import LANGS, MODELS, SIZES, VIDEO_DIR, VideoError, split_sentences
+        from studio import LANGS, MODELS, SIZES, VIDEO_DIR, VideoError, speed_of, split_sentences
         text, lang = (body.get("text") or "").strip(), body.get("lang") if body.get("lang") in LANGS else "en"
         chapters = parse_chapters(text, split_sentences)
         if not chapters:
@@ -195,7 +195,7 @@ class DocMixin:
                 raise VideoError("Зачекайте: ще виконується попереднє завдання.")
         p = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], "mode": "doc", "created": time.time(), "title": (body.get("title") or chapters[0]["sentences"][0]).strip()[:90],
              "text": text, "lang": lang, "aspect": body.get("aspect") if body.get("aspect") in SIZES else "16:9", "voice": self.voice(body.get("voice")),
-             "voice_style": (body.get("voice_style") or "").strip()[:300], "model": body.get("model") if body.get("model") in MODELS else "opus",
+             "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "mostly": body.get("visuals") == "mostly", "model": body.get("model") if body.get("model") in MODELS else "opus",
              "captions": bool(body.get("captions")), "notes": (body.get("look") or "").strip()[:1000], "chapters": chapters, "facts": str(body.get("facts") or "")[:80000],
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
              "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "all": 1}.get(body.get("insert3d"), 0), "inserts": [],
@@ -227,6 +227,10 @@ class DocMixin:
                 finally:
                     self.prefix = ""
         self.pictures(p)
+        if p.get("mostly"):
+            self.swap(p)
+            p["mostly"] = False
+            self.save(p)
         return self.montage(p)
 
     # --- голос за розділами
@@ -268,7 +272,7 @@ class DocMixin:
         chunks.append(np.zeros(int(1.4 * RATE), np.float32))
         write_wav(d / "voice.wav", np.concatenate(chunks))
         p["duration"] = round(t + 1.4, 3)
-        self.learn_pace(p["lang"], sum(len(c["words"]) for c in p["chapters"]), t)
+        self.learn_pace(p["lang"], sum(len(c["words"]) for c in p["chapters"]), t * p.get("speed", 1))
         merged = []
         for s in shots:  # кадр коротший за 1,4 с не встигає прочитатися
             if merged and merged[-1]["ch"] == s["ch"] and s["start"] - merged[-1]["start"] < 1.4:
@@ -715,44 +719,49 @@ class DocMixin:
             raise VideoError("Спершу дочекайтеся, поки знайдуться всі фото.")
 
         def go():
-            brain, inside, shots = self.doc_brain(p["model"]), self.inserted(p), p["shots"]
-            photos = [k for k, s in enumerate(shots) if k not in inside and (not s.get("media") or s["media"]["photo"] and s["media"]["source"] != "Свій файл")]
-            if "moving" not in p:
-                plan = {}
-                for at in range(0, len(photos), 60):
-                    self.stage("Claude вирішує, де потрібне відео", at, len(photos))
-                    part = photos[at:at + 60]
-                    for x in brain.moving(p["title"], [(k, shots[k]["text"], shots[k].get("show", "")) for k in part]):
-                        if x["shot"] in part and x["queries"]:
-                            plan[str(x["shot"])] = {"show": x["show"][:400], "queries": [q[:120] for q in x["queries"]][:3]}
-                p["moving"], p["moved"] = plan, 0
-                self.save(p)
-            todo = [k for k in photos if str(k) in p["moving"]]  # після зупинки продовжуємо з того самого місця
-            library = self.library(p, brain)
-            for at in range(0, len(todo), ROWS):
-                self.stage("Шукаю відео замість фото", at, len(todo))
-                batch, used = todo[at:at + ROWS], {s["media"]["id"] for s in shots if s.get("media")}
-                want = {k: p["moving"][str(k)] for k in batch}
-                with ThreadPoolExecutor(4) as pool:
-                    got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True, library, self.offered), batch)))
-                seen = {**p, "shots": [{**s, **want.get(k, {})} for k, s in enumerate(shots)]}
-                rows = {r["row"]: r for r in self.look_at(seen, got, brain)}
-                for k in batch:
-                    s, r = shots[k], rows.get(k) or {"best": []}
-                    now = (s.get("media") or {}).get("id")
-                    old = sorted(s.get("options", []), key=lambda o: o["id"] != now)  # теперішнє фото лишається серед варіантів
-                    for it in [got[k][i] for i in r["best"] if 0 <= i < len(got[k])]:
-                        if it["id"] not in used and self.take(p, s, it, r["x"], r["y"]):
-                            used.add(it["id"])
-                            s["options"], s["video"] = (old[:1] + got[k] + old[1:])[:COLS * 2], True
-                            p["dirty"], p["moved"] = True, p["moved"] + 1
-                            break
-                    del p["moving"][str(k)]
-                self.save(p)
-            self.log(f"Відео замість фото: {p['moved']}. Перегляньте кадри й натисніть «Зібрати відео».")
-            del p["moving"]
-            self.save(p)
+            self.swap(p)
+            self.log("Перегляньте кадри й натисніть «Зібрати відео».")
         self.start(p["id"], go)
+
+    def swap(self, p):
+        """Сама заміна фото на відео; після зупинки продовжується з того самого кадру."""
+        brain, inside, shots = self.doc_brain(p["model"]), self.inserted(p), p["shots"]
+        photos = [k for k, s in enumerate(shots) if k not in inside and not s.get("own") and (not s.get("media") or s["media"]["photo"] and s["media"]["source"] != "Свій файл")]
+        if "moving" not in p:
+            plan = {}
+            for at in range(0, len(photos), 60):
+                self.stage("Claude вирішує, де потрібне відео", at, len(photos))
+                part = photos[at:at + 60]
+                for x in brain.moving(p["title"], [(k, shots[k]["text"], shots[k].get("show", "")) for k in part]):
+                    if x["shot"] in part and x["queries"]:
+                        plan[str(x["shot"])] = {"show": x["show"][:400], "queries": [q[:120] for q in x["queries"]][:3]}
+            p["moving"], p["moved"] = plan, 0
+            self.save(p)
+        todo = [k for k in photos if str(k) in p["moving"]]  # після зупинки продовжуємо з того самого місця
+        library = self.library(p, brain)
+        for at in range(0, len(todo), ROWS):
+            self.stage("Шукаю відео замість фото", at, len(todo))
+            batch, used = todo[at:at + ROWS], {s["media"]["id"] for s in shots if s.get("media")}
+            want = {k: p["moving"][str(k)] for k in batch}
+            with ThreadPoolExecutor(4) as pool:
+                got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True, library, self.offered), batch)))
+            seen = {**p, "shots": [{**s, **want.get(k, {})} for k, s in enumerate(shots)]}
+            rows = {r["row"]: r for r in self.look_at(seen, got, brain)}
+            for k in batch:
+                s, r = shots[k], rows.get(k) or {"best": []}
+                now = (s.get("media") or {}).get("id")
+                old = sorted(s.get("options", []), key=lambda o: o["id"] != now)  # теперішнє фото лишається серед варіантів
+                for it in [got[k][i] for i in r["best"] if 0 <= i < len(got[k])]:
+                    if it["id"] not in used and self.take(p, s, it, r["x"], r["y"]):
+                        used.add(it["id"])
+                        s["options"], s["video"] = (old[:1] + got[k] + old[1:])[:COLS * 2], True
+                        p["dirty"], p["moved"] = True, p["moved"] + 1
+                        break
+                del p["moving"][str(k)]
+            self.save(p)
+        self.log(f"Відео замість фото: {p['moved']}.")
+        del p["moving"]
+        self.save(p)
 
     def edit_shot(self, body):
         from studio import VIDEO_DIR, VideoError

@@ -60,6 +60,7 @@
   .wish { display:flex; flex-direction:column; gap:8px; width:100%; max-width:420px; } .result .side { flex:1; }
   .big img { max-width:100%; max-height:86vh; border-radius:10px; }
   @media (max-width:1150px) { .result { flex-direction:column; } .result video { max-width:100%; } }
+.head{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;width:100%}.head h2{margin:0}.head button{flex:none}input[type=range]{width:100%;accent-color:#ff9f43}
 .old{flex:1;border:1px solid #2a2c31;border-radius:14px;padding:18px}.old summary{margin-top:8px;color:#8f9299;cursor:pointer}.result .old video{width:100%;max-width:100%;margin-top:10px}
 .listen{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #2a2c31}.listen>div{flex:1;min-width:0}.listen .hint{display:block}.listen .play{width:44px;flex:none}.listen.on b{color:#ff9f43}#lList{max-height:52vh;overflow:auto}
 </style>
@@ -75,7 +76,7 @@
     <div class="row"><div><label class="t" for="lang">Мова відео</label><select id="lang"></select></div>
       <div><label class="t" for="aspect">Кадр</label><select id="aspect"></select></div></div>
     <div><label class="t" for="notes">Побажання до сценарію (необов'язково)</label><input type="text" id="notes" placeholder="Почати з аварії, без жартів"></div>
-<div id="insertBox"><label class="t" for="visuals">Кадри з архівів</label><select id="visuals"><option value="">Фото й відео</option><option value="video">Лише відео</option></select><div style="height:12px"></div><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
+<div id="insertBox"><label class="t" for="visuals">Кадри з архівів</label><select id="visuals"><option value="mostly">Переважно відео</option><option value="">Фото й відео порівну</option><option value="video">Лише відео</option></select><div style="height:12px"></div><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
     <label class="check"><input type="checkbox" id="auto"> Одразу зробити відео, без мого перегляду</label>
     <button class="btn" id="write">Написати сценарій</button>
   </div>
@@ -83,6 +84,7 @@
     <textarea id="text" rows="8" placeholder="Тут з'явиться сценарій"></textarea><div class="hint" id="count"></div></div>
   <div><label class="t" for="voice">Голос</label>
     <div class="row"><select id="voice"></select><button class="ghost" id="openListen" style="flex:none">Послухати</button><button class="ghost" id="openVoice" style="flex:none">Новий голос</button></div></div>
+  <div><label class="t" for="speed">Швидкість голосу: <b id="speedNow"></b></label><input type="range" id="speed" min="0.8" max="1.25" step="0.05" value="1"></div>
   <div id="vstyleBox"><label class="t" for="vstyle">Як говорити (англійською, необов'язково)</label><input type="text" id="vstyle" placeholder="Calm documentary narrator, slow pace"></div>
   <div><label class="t" for="look" id="lookLabel"></label><input type="text" id="look" placeholder="Світле тло, латунь, вигляд у розрізі"></div>
   <div><label class="t" for="model">Хто будує сцену</label><select id="model"></select></div>
@@ -113,6 +115,7 @@
 <div class="modal" id="mListen"><div class="box">
   <h2>Послухати голоси</h2>
   <div class="hint" id="lHint"></div>
+  <div><label class="t" for="lSpeed">Швидкість: <b id="lSpeedNow"></b></label><input type="range" id="lSpeed" min="0.8" max="1.25" step="0.05" value="1"></div>
   <div id="lList"></div>
   <div class="row"><button class="ghost" id="lAll">Підготувати всі проби</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint" id="lMsg" role="status"></div>
@@ -158,6 +161,8 @@
 
 <script>
 const $ = id => document.getElementById(id);
+const player = new Audio(); player.preservesPitch = true;
+let closed = null;
 let mode = localStorage.getItem("mode") === "doc" ? "doc" : "3d", shotAt = -1;
 let info, claude = null, project = null, script = null, title = "", polling = false, after = null;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -177,6 +182,9 @@ async function loadInfo(select) {
   options($("lang"), langs); options($("vLang"), langs.filter(l => l[0] !== "uk"));
   options($("aspect"), info.aspects.map(a => [a, {"16:9":"16:9 YouTube","9:16":"9:16 Shorts"}[a]])); fillVoices(select); setMode(mode);
 }
+const START = $("view").innerHTML;
+function shut() { closed = project?.id || null; project = null; $("view").innerHTML = START; loadProjects(); scrollTo(0, 0); }  // саме відео лишається у списку «Мої відео»
+$("view").addEventListener("click", e => { if (e.target.closest("[data-shut]")) shut(); });
 function setMode(m) {
   mode = m; localStorage.setItem("mode", m); const doc = m === "doc"; document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-selected", b.dataset.mode === m));
   options($("format"), Object.entries(doc ? info.docFormats : info.formats));
@@ -192,20 +200,22 @@ async function loadClaude() {
 }
 async function ready() { if (claude?.signed || await loadClaude()) return true; $("mClaude").classList.add("on"); return false; }
 function fillVoices(select) {
-  const uk = $("lang").value === "uk";
-  options($("voice"), info.voices.filter(v => (v.kind === "say") === uk).map(v => [v.id, v.kind === "clone" ? `★ ${v.name} (${v.lang})` : v.name]));
-  if (select) $("voice").value = select; showStyle();
+  const can = info.voices.filter(v => v.langs.includes($("lang").value));
+  options($("voice"), can.map(v => [v.id, v.kind === "clone" ? `★ ${v.name} (${v.lang})` : v.kind === "preset" ? `${v.name}: універсальний` : v.name]));
+  if (can.some(v => v.id === select)) $("voice").value = select; showStyle();
 }
-const showStyle = () => $("vstyleBox").hidden = !$("voice").value.startsWith("preset:");
+const showStyle = () => $("vstyleBox").hidden = !/^(preset|cast):/.test($("voice").value);
+function setSpeed(v) { $("speed").value = $("lSpeed").value = v; const t = Number(v), say = t.toFixed(2).replace(".", ",") + "×" + (t === 1 ? " звичайна" : t < 1 ? " повільніше" : " швидше"); $("speedNow").textContent = $("lSpeedNow").textContent = say; localStorage.setItem("speed", v); player.playbackRate = player.defaultPlaybackRate = t; if (info) $("text").oninput(); }
+$("speed").oninput = $("lSpeed").oninput = e => setSpeed(e.target.value);
 $("lang").onchange = () => { fillVoices(); $("text").oninput(); }; $("voice").onchange = showStyle;
 $("aspect").onchange = () => $("caps").checked = $("aspect").value === "9:16";
-$("text").oninput = () => { const n = $("text").value.replace(/^#.*$/gm, "").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${dur(n / (info?.pace[$("lang").value] || 2.2))}` : ""; };
+$("text").oninput = () => { const n = $("text").value.replace(/^#.*$/gm, "").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${dur(n / (info?.pace[$("lang").value] || 2.2) / $("speed").value)}` : ""; };
 
 async function loadProjects() {
   const list = await api("projects"); $("projects").innerHTML = list.length ? "" : '<span class="hint">Поки порожньо</span>';
   for (const p of list) { const b = document.createElement("button"); b.textContent = (p.video ? "" : "◌ ") + p.title; b.title = p.title; b.className = project?.id === p.id ? "on" : ""; b.onclick = () => open(p.id); $("projects").append(b); }
 }
-async function open(id) { project = await api("project?id=" + id); render(); loadProjects(); }
+async function open(id) { closed = null; project = await api("project?id=" + id); render(); loadProjects(); }
 function renderDoc() {
   const p = project, clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`, wish = $("wish")?.value || "";
   const pic = s => s.insert ? (s.still ? `<img class="pic" src="/api/file?id=${s.insert}&name=${s.still}&v=${p.built || 0}" alt="3D-сцена" loading="lazy">` : '<div class="pic wait">3D-сцена</div>')
@@ -214,7 +224,7 @@ function renderDoc() {
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
   const player = p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : "", when = p.built ? new Date(p.built * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
   $("view").innerHTML = `<div class="result">${p.video && p.dirty ? `<div class="old"><b>Кадри змінено, нове відео ще не зібрано</b><details><summary>Попередня версія від ${when}</summary>${player}</details></div>` : player}
-    <div class="side"><h2>${esc(p.title)}</h2>${p.duration ? `<span class="hint">${dur(p.duration)} · кадрів: ${p.shots.length}</span>` : ""}
+    <div class="side"><div class="head"><h2>${esc(p.title)}</h2><button class="ghost" data-shut aria-label="Закрити це відео">✕ Закрити</button></div>${p.duration ? `<span class="hint">${dur(p.duration)} · кадрів: ${p.shots.length}</span>` : ""}
     ${p.video && !p.dirty ? `<span class="hint">Зібрано: ${when}</span>` : ""}
     ${p.dirty ? '<span class="hint">Кадри змінено. Зберіть відео ще раз: переробляться лише вони.</span>' : ""}
     ${polling ? "" : !p.video || p.dirty ? `<button class="btn" id="resume">${p.ready ? "Зібрати відео" : "Продовжити створення"}</button>` : ""}
@@ -247,7 +257,7 @@ function render() {
   if (!project) return; if (project.mode === "doc") return renderDoc(); const p = project, wish = $("wish")?.value || "", shot = $("wShot")?.value || "";
   $("view").style.setProperty("--ar", p.aspect.replace(":", "/"));
   $("view").innerHTML = `<div class="result">${p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : ""}
-    <div class="side"><h2>${esc(p.title)}</h2>${p.duration ? `<span class="hint">${Math.round(p.duration)} с · сцен: ${p.lines.length}</span>` : ""}
+    <div class="side"><div class="head"><h2>${esc(p.title)}</h2><button class="ghost" data-shut aria-label="Закрити це відео">✕ Закрити</button></div>${p.duration ? `<span class="hint">${Math.round(p.duration)} с · сцен: ${p.lines.length}</span>` : ""}
     ${p.video || polling ? "" : '<button class="btn" id="resume">Продовжити створення</button>'}
     ${p.video && p.ready ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити? Claude поправить 3D-сцену</label>
       <textarea id="wish" rows="3" placeholder="Покажи пружину ближче і повільніше"></textarea>
@@ -274,11 +284,11 @@ async function poll() {
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
-    if (j.running && j.project && j.stage !== last) { last = j.stage; if (!project || project.id === j.project) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
+    if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
     document.querySelectorAll("#mVoice button:not([data-close]), #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
     if (!j.running) {
       polling = false; const f = after; after = null;
-      if (j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();
+      if (j.project && closed !== j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();
       if (!j.error && f) f(j.result);
       return;
     }
@@ -288,7 +298,7 @@ async function poll() {
 function showScript() {
   const s = script; project = null; loadProjects();
   const list = a => `<ul>${a.map(x => `<li>${x}</li>`).join("")}</ul>`, safe = u => /^https?:/.test(u) ? esc(u) : "#";
-  $("view").innerHTML = `<div class="script"><h2>${esc(s.topic)}</h2><span class="hint">${s.words} слів, приблизно ${dur(s.seconds)}</span>
+  $("view").innerHTML = `<div class="script"><div class="head"><h2>${esc(s.topic)}</h2><button class="ghost" data-shut>✕ Закрити</button></div><span class="hint">${s.words} слів, приблизно ${dur(s.seconds)}</span>
     <h3>Сюжет</h3><div>${esc(s.plot)}</div>
     <h3>Назва відео</h3><div class="titles">${s.titles.map(t => `<button class="ghost" data-title="${esc(t)}">${esc(t)}</button>`).join("")}</div>
     <h3>Сценарій</h3><div class="body">${esc(s.script)}</div>
@@ -303,14 +313,14 @@ function takeScript(s, start) { script = s; title = s.titles[0] || ""; $("text")
 $("write").onclick = async () => {
   if (!$("topic").value.trim()) return $("msg").textContent = "Напишіть тему.";
   if (!await ready()) return; const auto = $("auto").checked;
-  run(() => api("script", { topic:$("topic").value, format:$("format").value, seconds:+$("secs").value, notes:$("notes").value, lang:$("lang").value, model:$("model").value, mode, insert3d:$("insert3d").value }), s => takeScript(s, auto));
+  run(() => api("script", { topic:$("topic").value, format:$("format").value, seconds:+$("secs").value, notes:$("notes").value, lang:$("lang").value, speed:+$("speed").value, model:$("model").value, mode, insert3d:$("insert3d").value }), s => takeScript(s, auto));
 };
 $("go").onclick = async () => {
   if (!$("text").value.trim()) return $("msg").textContent = "Спершу напишіть сценарій або вставте свій.";
   if (!await ready()) return;
   run(async () => {
     const m = $("music").files[0];
-    const { id } = await api("create", { mode, visuals:$("visuals").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, look:$("look").value, model:$("model").value,
+    const { id } = await api("create", { mode, visuals:$("visuals").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, look:$("look").value, model:$("model").value,
       captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "" });
     await open(id);
   });
@@ -324,18 +334,18 @@ $("shSearch").onclick = () => editShot({ action:"search", query:$("shQ").value, 
 $("shF").onchange = async () => { const f = $("shF").files[0]; if (f) try { editShot({ action:"upload", file:await upload(f) }); } catch (e) { $("shMsg").textContent = e.message; } };
 $("openClaude").onclick = () => { $("mClaude").classList.add("on"); loadClaude(); }; $("cCheck").onclick = loadClaude;
 for (const [b, p] of [["cInstall", "install"], ["cLogin", "login"]]) $(b).onclick = async () => { $("cMsg").textContent = ""; try { await api("claude/" + p, {}); $("cState").textContent = "Завершіть крок у Терміналі, а потім натисніть «Перевірити»."; } catch (e) { $("cMsg").textContent = e.message; } };
-const player = new Audio(); let playing = "", readySamples = [], voiceStyle = "";
+let playing = "", readySamples = [], voiceStyle = "";
 player.onended = player.onpause = () => { playing = ""; if ($("mListen").classList.contains("on")) drawVoices(); };
 const heard = () => [...$("voice").options].map(o => info.voices.find(v => v.id === o.value)), jobNow = () => $("go").disabled;
 function drawVoices() {
-  $("lHint").textContent = `Мова: ${info.langs[$("lang").value]}. Кожен голос читає ту саму фразу.${voiceStyle ? ` Манера: «${voiceStyle}».` : ""}`;
-  $("lList").innerHTML = heard().map(v => `<div class="listen ${v.id === $("voice").value ? "on" : ""}"><button class="ghost play" data-play="${esc(v.id)}" aria-label="${playing === v.id ? "Зупинити" : "Послухати"} ${esc(v.name)}">${playing === v.id ? "■" : "▶"}</button><div><b>${esc(v.name)}</b><span class="hint">${esc(v.about || (v.kind === "clone" ? "ваш голос" : ""))}${readySamples.includes(v.id) ? "" : " · пробу ще не створено"}</span></div><button class="ghost" data-take="${esc(v.id)}">${v.id === $("voice").value ? "Обрано" : "Обрати"}</button></div>`).join("");
+  $("lHint").textContent = `Мова: ${info.langs[$("lang").value]}. Кожен персонаж читає ту саму фразу. Універсальні голоси можуть мати іноземний акцент.${voiceStyle ? ` Манера: «${voiceStyle}».` : ""}`;
+  $("lList").innerHTML = heard().map(v => `<div class="listen ${v.id === $("voice").value ? "on" : ""}"><button class="ghost play" data-play="${esc(v.id)}" aria-label="${playing === v.id ? "Зупинити" : "Послухати"} ${esc(v.name)}">${playing === v.id ? "■" : "▶"}</button><div><b>${esc(v.name)}</b><span class="hint">${v.kind === "preset" ? "універсальний, " : ""}${esc(v.about || (v.kind === "clone" ? "ваш голос" : ""))}${readySamples.includes(v.id) ? "" : " · пробу ще не створено"}</span></div><button class="ghost" data-take="${esc(v.id)}">${v.id === $("voice").value ? "Обрано" : "Обрати"}</button></div>`).join("");
   $("lAll").hidden = heard().every(v => readySamples.includes(v.id)); $("lAll").disabled = jobNow();
   $("lList").querySelectorAll("[data-play]").forEach(b => { b.disabled = jobNow() && !readySamples.includes(b.dataset.play); b.onclick = () => playing === b.dataset.play ? player.pause() : readySamples.includes(b.dataset.play) ? play(b.dataset.play) : makeSamples([b.dataset.play], b.dataset.play); });
   $("lList").querySelectorAll("[data-take]").forEach(b => b.onclick = () => { $("voice").value = b.dataset.take; showStyle(); drawVoices(); });
 }
 async function play(id) {
-  player.pause(); player.src = "/api/sample.wav?" + new URLSearchParams({ voice:id, lang:$("lang").value, style:voiceStyle }); 
+  player.pause(); player.defaultPlaybackRate = +$("speed").value; player.src = "/api/sample.wav?" + new URLSearchParams({ voice:id, lang:$("lang").value, style:voiceStyle }); 
   try { await player.play(); playing = id; $("lMsg").textContent = ""; } catch { $("lMsg").textContent = "Проба готова, натисніть ▶"; } drawVoices();
 }
 async function loadSamples() { readySamples = (await api("samples?" + new URLSearchParams({ lang:$("lang").value, style:voiceStyle }))).ready; drawVoices(); }
@@ -358,7 +368,7 @@ $("vClone").onclick = () => {
 async function chosen(v) { $("lang").value = v.lang; await loadInfo(v.id); $("lang").value = v.lang; fillVoices(v.id); $("mVoice").classList.remove("on"); }
 
 
-loadInfo().then(loadProjects).then(async () => { loadClaude(); const { script:s } = await api("script"); if (s && !$("text").value) takeScript(s); poll(); });
+loadInfo().then(() => setSpeed(localStorage.getItem("speed") || 1)).then(loadProjects).then(async () => { loadClaude(); const { script:s } = await api("script"); if (s && !$("text").value) takeScript(s); poll(); });
 </script>
 </body>
 </html>

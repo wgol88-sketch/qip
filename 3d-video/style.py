@@ -24,6 +24,7 @@ CLICHES = [
            r"zusammenfassend|nicht nur [^.,]{2,40}, sondern)"),
     ("fr", r"(dans le monde d'aujourd'hui|il est important de|joue un rôle (?:clé|crucial)|plongeons|en conclusion)"),
     ("it", r"(nel mondo di oggi|è importante (?:notare|capire)|gioca un ruolo (?:chiave|cruciale)|immergiamoci|in conclusione)"),
+    ("sv", r"(i dagens (?:värld|samhälle)|det är viktigt att|spelar en (?:viktig|avgörande) roll|låt oss dyka|sammanfattningsvis|inte bara [^.,]{2,40}, utan)"),
     ("pt", r"(no mundo (?:atual|de hoje)|vale (?:a pena )?(?:destacar|ressaltar)|desempenha um papel|mergulhe|em conclusão)"),
 ]
 

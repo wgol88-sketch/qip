@@ -77,7 +77,35 @@ class Voices(App):
         made = (self.tmp / "state").read_text()
         self.call("/api/voice/sample", {"voices": ["preset:Ryan"], "lang": "de"})
         self.assertEqual((self.wait()["error"], (self.tmp / "state").read_text()), ("", made), "готова проба не створюється вдруге")
-        for body in ({"voices": ["preset:Ryan"], "lang": "uk"}, {"voices": ["../x"], "lang": "de"}):
+        # персонаж країни: образ створюється раз, шведською говорить Chatterbox
+        self.call("/api/voice/sample", {"voices": ["cast:de:veteran"], "lang": "de"})
+        self.assertEqual(self.wait()["error"], "")
+        self.call("/api/voice/sample", {"voices": ["cast:sv:narrator", "cast:sv:host"], "lang": "sv"})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertEqual(ready(lang="sv"), ["cast:sv:narrator", "cast:sv:host"])
+        used = [x.split("-")[-2] for x in (self.tmp / "state.models").read_text().split()]
+        self.assertEqual(used, ["CustomVoice"] * 2 + ["VoiceDesign"] * 3 + ["multilingual"] * 2)
+        voices = self.call("/api/info")["voices"]
+        self.assertEqual({v["kind"] for v in voices if "sv" in v["langs"]}, {"cast"})
+        self.assertEqual(sum(v["kind"] == "cast" for v in voices if "de" in v["langs"]), 6)
+
+        # швидкість: той самий текст звучить коротше, а слова лишаються в межах звуку
+        made = []
+        for speed in (1, 1.25):
+            pid = self.call("/api/create", {"text": "Skeppet lämnade hamnen i gryningen. Ingen visste vad som väntade.", "lang": "sv", "voice": "cast:sv:narrator", "speed": speed, "title": "S"})["id"]
+            f = self.tmp / "video" / "projects" / pid / "project.json"
+            for _ in range(200):
+                p = json.loads(f.read_text())
+                if p.get("duration"):
+                    break
+                time.sleep(.2)
+            self.call("/api/stop", {})
+            self.wait()
+            made.append(p)
+        a, b = (p["words"][-1]["e"] - p["words"][0]["s"] for p in made)
+        self.assertAlmostEqual(a / b, 1.25, delta=.12)
+        self.assertLess(made[1]["words"][-1]["e"], made[1]["duration"])
+        for body in ({"voices": ["preset:Ryan"], "lang": "uk"}, {"voices": ["preset:Ryan"], "lang": "sv"}, {"voices": ["cast:de:host"], "lang": "es"}, {"voices": ["../x"], "lang": "de"}):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 self.call("/api/voice/sample", body)
             self.assertEqual(e.exception.code, 400)
@@ -275,6 +303,17 @@ class ManyScenes(App):
         self.assertFalse((d / scenes[0] / "frames").exists())
         n = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(d / pid / "video.mp4")], capture_output=True, text=True).stdout
         self.assertAlmostEqual(int(n.strip(",\n")) / 30, p["duration"], delta=.1)
+
+    def test_mostly_video(self):
+        """«Переважно відео»: частина фото замінюється ще до монтажу."""
+        text = "# Part 1\nDOC part 1 opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."
+        pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "Doc", "lang": "en", "voice": "cast:en:host", "speed": 1.1, "visuals": "mostly", "aspect": "16:9"})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p = self.call("/api/project?id=" + pid)
+        self.assertTrue(p["video"] and not p["dirty"])
+        self.assertTrue(any("Відео замість фото" in x for x in j["log"]), j["log"])
+        self.assertGreater(sum(not x["media"]["photo"] for x in p["shots"]), len(p["shots"]) / 2)
 
 
 class Kit(unittest.TestCase):

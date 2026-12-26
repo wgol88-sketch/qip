@@ -18,6 +18,7 @@ MODELS = {
     "preset": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
     "design": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
     "clone": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
+    "multi": "mlx-community/chatterbox-multilingual-v3",  # шведська: Qwen3-TTS її не знає
     "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16",
 }
 RATE = 24000
@@ -131,6 +132,35 @@ class Qwen:
         return trim(np.concatenate(parts))
 
 
+class Chatterbox:
+    def __init__(self):
+        emit("log", text="Завантажую Chatterbox (першого разу близько 2,7 ГБ)…")
+        from mlx_audio.tts.utils import load_model
+        self.model = load_model(MODELS["multi"])
+
+    def speak(self, text, lang, ref, native):
+        # зразок іншою мовою лишив би її акцент, тому вплив зразка на вимову вимикаємо
+        parts = [np.array(r.audio, dtype=np.float32).reshape(-1) for r in self.model.generate(text, lang_code=lang, ref_audio=ref, exaggeration=0.5, cfg_weight=0.5 if native else 0.0)]
+        if not parts:
+            raise RuntimeError("Chatterbox не повернув звук.")
+        return trim(np.concatenate(parts))
+
+
+def louder(audio):
+    peak = float(np.abs(audio).max()) if len(audio) else 0
+    return audio * (0.85 / peak) if peak else audio
+
+
+def faster(path, speed, ffmpeg):
+    """Змінює швидкість без зміни висоти голосу."""
+    out = Path(path).with_suffix(".tempo.wav")
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(path), "-af", f"atempo={speed}", "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(out)], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("Не вдалося змінити швидкість: " + r.stderr[-200:])
+    out.replace(path)
+    return read_wav(path)[0]
+
+
 def say(text, voice, path):
     """Системний голос macOS: запасний варіант і для мов, яких немає в Qwen3-TTS."""
     cmd = ["say", "--file-format=WAVE", f"--data-format=LEI16@{RATE}", "-o", str(path)]
@@ -148,6 +178,9 @@ def job_speak(job):
     lang, sentences = job["lang"], job["sentences"]
     if voice["kind"] == "say":
         make = lambda text, path: say(text, voice.get("speaker"), path)
+    elif job.get("engine") == "chatterbox":
+        multi = Chatterbox()
+        make = lambda text, path: multi.speak(text, lang, voice["ref_audio"], voice.get("ref_lang") == lang)
     else:
         qwen = Qwen(voice["kind"])
         opts = ({"voice": voice["speaker"], "instruct": voice.get("style")} if voice["kind"] == "preset"
@@ -165,6 +198,8 @@ def job_speak(job):
         for attempt in range(MAX_TRIES if whisper and voice["kind"] != "say" else 1):
             audio = make(text, path)
             write_wav(path, audio)
+            if job.get("speed", 1) != 1:  # до розмітки слів, щоб субтитри збігалися
+                audio = faster(path, job["speed"], job["ffmpeg"])
             duration = len(audio) / RATE
             words, score = align(text, whisper.words(path, lang) if whisper else [], duration)
             if best is None or score > best[0]:
@@ -184,21 +219,37 @@ def job_speak(job):
 def job_samples(job):
     """Короткі проби кількох голосів; модель завантажується один раз на кожен вид голосу."""
     todo = sorted(job["voices"], key=lambda v: v["kind"])
-    qwen = kind = None
-    for i, v in enumerate(todo):
-        emit("progress", done=i, total=len(todo))
-        out = Path(v["out"])
-        part = out.with_suffix(".part.wav")
-        if v["kind"] == "say":
-            audio = say(job["sample"], v["speaker"], part)
-        else:
-            if kind != v["kind"]:
-                qwen = None  # спершу звільнити пам'ять попередньої моделі
-                qwen, kind = Qwen(v["kind"]), v["kind"]
-            audio = qwen.speak(job["sample"], job["language"], **({"voice": v["speaker"], "instruct": v.get("style")} if v["kind"] == "preset" else {"ref_audio": v["ref_audio"], "ref_text": v["ref_text"]}))
-        peak = float(np.abs(audio).max()) if len(audio) else 0
-        write_wav(part, audio * (0.85 / peak) if peak else audio)  # та сама гучність, що й у відео
+    model = kind = None
+
+    def use(name, make):
+        nonlocal model, kind
+        if kind != name:
+            model = None  # спершу звільнити пам'ять попередньої моделі
+            model, kind = make(), name
+        return model
+
+    def keep(audio, out):
+        part = Path(out).with_suffix(".part.wav")
+        write_wav(part, louder(audio))  # та сама гучність, що й у відео
         part.replace(out)
+    new = [v for v in todo if v["kind"] == "cast" and not Path(v["ref_audio"]).exists()]
+    total, done = len(todo) + len(new), 0
+    for v in new:  # образ персонажа створюється раз, далі він говорить тим самим голосом
+        emit("progress", done=done, total=total)
+        keep(use("design", lambda: Qwen("design")).speak(v["ref_text"], v["ref_language"], instruct=v["design"]), v["ref_audio"])
+        done += 1
+    for v in todo:
+        emit("progress", done=done, total=total)
+        done += 1
+        if v["kind"] == "say":
+            audio = say(job["sample"], v["speaker"], Path(v["out"]).with_suffix(".part.wav"))
+        elif job.get("engine") == "chatterbox":
+            audio = use("multi", Chatterbox).speak(job["sample"], job["lang"], v["ref_audio"], v.get("ref_lang") == job["lang"])
+        elif v["kind"] == "cast":
+            audio = read_wav(v["ref_audio"])[0]
+        else:
+            audio = use(v["kind"], lambda: Qwen(v["kind"])).speak(job["sample"], job["language"], **({"voice": v["speaker"], "instruct": v.get("style")} if v["kind"] == "preset" else {"ref_audio": v["ref_audio"], "ref_text": v["ref_text"]}))
+        keep(audio, v["out"])
     emit("result", done=len(todo))
 
 
