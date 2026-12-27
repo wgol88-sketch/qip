@@ -52,6 +52,7 @@
   .script .body p { margin:0 0 12px; } .body p + .trans { margin-top:-6px; } .trans { margin:2px 0 14px; padding-left:12px; border-left:2px solid #6b5230; } .pick { display:flex; gap:10px; align-items:flex-start; } .pick .ghost { flex:none; } .line2 { display:flex; justify-content:space-between; align-items:end; gap:10px; margin-bottom:6px; }
   #bubble { position:fixed; z-index:20; max-width:min(460px, calc(100vw - 16px)); max-height:60vh; overflow:auto; background:#24262c; border:1px solid #4a4d55; border-radius:10px; padding:8px; box-shadow:0 10px 30px rgba(0,0,0,.5); } #bubble[hidden], #reelBox[hidden] { display:none; } #bubble .uk { padding:4px 6px 10px; white-space:pre-wrap; font-size:15px; } #bubble button { margin-right:6px; }
   .alarm { border-color:#b8862b; } #fList { max-height:56vh; overflow:auto; display:grid; gap:12px; } .fix { display:flex; gap:10px; align-items:flex-start; } .fix > div { flex:1; min-width:0; } .fix .play { width:44px; flex:none; } .fix textarea { width:100%; } .line3 { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:4px; } .line3 .hint { flex:1; min-width:160px; }
+  .group { margin:14px 0 2px; font-size:13px; color:var(--accent); }
   hr { border:0; border-top:1px solid var(--line); width:100%; margin:2px 0; }
   a { color:var(--accent); }
   .projects { display:flex; flex-direction:column; gap:4px; }
@@ -156,17 +157,17 @@
   <div class="hint" id="lHint"></div>
   <div><label class="t" for="lSpeed">Швидкість: <b id="lSpeedNow"></b></label><input type="range" id="lSpeed" min="0.8" max="1.25" step="0.05" value="1"></div>
   <div id="lList"></div>
-  <div class="row"><button class="btn" id="openCompare">Порівняти німецькі голоси</button><button class="ghost" id="lAll">Підготувати всі проби</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="row"><button class="btn" id="openCompare">Порівняти голоси на уривку</button><button class="ghost" id="lAll">Підготувати всі проби</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint" id="lMsg" role="status"></div>
 </div></div>
 
 <div class="modal" id="mCompare"><div class="box">
-  <h2>Порівняти німецькі голоси</h2>
-  <div class="hint">Кожен голос читає той самий уривок новин. Першого разу завантажаться моделі, приблизно 6–10 ГБ, і це може тривати довго.</div>
+  <h2>Порівняти голоси на уривку</h2>
+  <div class="hint">Обраний голос і диктор цієї країни читають той самий уривок. Першого разу завантажаться моделі, приблизно 6–10 ГБ, і це може тривати довго.</div>
   <div class="script" id="cmpText" style="margin:0"></div>
   <div id="cmpList"></div>
   <div class="row"><button class="btn" id="cmpGo">Озвучити уривок</button><button class="ghost" data-close>Закрити</button></div>
-  <div class="hint">Диктор Торстен Мюллер сам записав свій голос і дозволив вільно його використовувати (Thorsten-Voice, CC0).</div>
+  <div class="hint">Зразки дикторів вільні для використання, також у відео із заробітком (CC0).</div>
   <div class="hint" id="cmpMsg" role="status"></div>
 </div></div>
 
@@ -280,15 +281,20 @@ async function loadClaude() {
 async function ready() { if (claude?.signed || await loadClaude()) return true; $("mClaude").classList.add("on"); return false; }
 function fillVoices(select) {
   const can = info.voices.filter(v => v.langs.includes($("lang").value));
-  options($("voice"), can.map(v => [v.id, v.kind === "clone" ? `★ ${v.name} (${v.lang})` : v.kind === "preset" ? `${v.name}: універсальний` : v.name]));
-  if (can.some(v => v.id === select)) $("voice").value = select; showStyle();
+  $("voice").innerHTML = voiceGroups().map(([label, list]) => `<optgroup label="${label}">${list.map(v => `<option value="${esc(v.id)}">${esc(v.name)}${v.kind === "clone" ? ` (${esc(v.lang)})` : ""}</option>`).join("")}</optgroup>`).join("");
+  const mine = localStorage.getItem("voice:" + $("lang").value), want = [select, mine].find(x => can.some(v => v.id === x)); if (want) $("voice").value = want; showStyle();
 }
+function voiceGroups() {  // спершу ті, для кого ця мова рідна
+  const lang = $("lang").value, can = info.voices.filter(v => v.langs.includes(lang)), top = (info.best[lang] || []).map(id => can.find(v => v.id === id)).filter(Boolean), rest = can.filter(v => !top.includes(v));
+  return [["Радимо для цієї країни", top], ["Ваші голоси", rest.filter(v => v.kind === "clone")], ["Рідна вимова", rest.filter(v => v.kind !== "clone" && v.native.includes(lang))], ["Говорять з акцентом", rest.filter(v => v.kind !== "clone" && !v.native.includes(lang))]].filter(x => x[1].length);
+}
+const keepVoice = () => localStorage.setItem("voice:" + $("lang").value, $("voice").value);
 const showStyle = () => $("vstyleBox").hidden = !/^(preset|cast):/.test($("voice").value);
 function setSpeed(v) { $("speed").value = $("lSpeed").value = v; const t = Number(v), say = t.toFixed(2).replace(".", ",") + "×" + (t === 1 ? " звичайна" : t < 1 ? " повільніше" : " швидше"); $("ySpeed").value = v; $("speedNow").textContent = $("lSpeedNow").textContent = $("ySpeedNow").textContent = say; localStorage.setItem("speed", v); player.playbackRate = player.defaultPlaybackRate = t; if (info) $("text").oninput(); }
 function setPitch(v) { $("pitch").value = $("yPitch").value = v; const t = Number(v); $("pitchNow").textContent = $("yPitchNow").textContent = t === 1 ? "звичайний" : `${t < 1 ? "нижчий" : "вищий"} на ${Math.round(Math.abs(t - 1) * 100)}%`; localStorage.setItem("pitch", v); }
 $("pitch").oninput = $("yPitch").oninput = e => { setPitch(e.target.value); again(); };
 $("speed").oninput = $("lSpeed").oninput = $("ySpeed").oninput = e => { setSpeed(e.target.value); again(); };
-$("lang").onchange = () => { fillVoices(); $("text").oninput(); }; $("voice").onchange = showStyle;
+$("lang").onchange = () => { fillVoices(); $("text").oninput(); }; $("voice").onchange = () => { keepVoice(); showStyle(); };
 $("aspect").onchange = () => $("caps").checked = $("aspect").value === "9:16";
 $("text").oninput = () => { const n = $("text").value.replace(/^#.*$/gm, "").trim().split(/\s+/).filter(Boolean).length; $("count").textContent = n ? `${n} слів, приблизно ${dur(n / (info?.pace[$("lang").value] || 2.2) / $("speed").value)}` : ""; };
 
@@ -613,12 +619,13 @@ let playing = "", readySamples = [], voiceStyle = "";
 player.onended = player.onpause = () => { playing = ""; if ($("mListen").classList.contains("on")) drawVoices(); };
 const heard = () => [...$("voice").options].map(o => info.voices.find(v => v.id === o.value)), jobNow = () => $("go").disabled;
 function drawVoices() {
-  $("lHint").textContent = `Мова: ${info.langs[$("lang").value]}. Кожен персонаж читає ту саму фразу. Універсальні голоси можуть мати іноземний акцент.${voiceStyle ? ` Манера: «${voiceStyle}».` : ""}`;
-  $("lList").innerHTML = heard().map(v => `<div class="listen ${v.id === $("voice").value ? "on" : ""}"><button class="ghost play" data-play="${esc(v.id)}" aria-label="${playing === v.id ? "Зупинити" : "Послухати"} ${esc(v.name)}">${playing === v.id ? "■" : "▶"}</button><div><b>${esc(v.name)}</b><span class="hint">${v.kind === "preset" ? "універсальний, " : ""}${esc(v.about || (v.kind === "clone" ? "ваш голос" : ""))}${readySamples.includes(v.id) ? "" : " · пробу ще не створено"}</span></div><button class="ghost" data-take="${esc(v.id)}">${v.id === $("voice").value ? "Обрано" : "Обрати"}</button></div>`).join("");
-  $("openCompare").hidden = $("lang").value !== "de";
+  $("lHint").textContent = `Мова: ${info.langs[$("lang").value]}. Усі читають ту саму фразу. Перші в списку пасують цій країні найкраще.${voiceStyle ? ` Манера: «${voiceStyle}».` : ""}`;
+  const row = v => `<div class="listen ${v.id === $("voice").value ? "on" : ""}"><button class="ghost play" data-play="${esc(v.id)}" aria-label="${playing === v.id ? "Зупинити" : "Послухати"} ${esc(v.name)}">${playing === v.id ? "■" : "▶"}</button><div><b>${esc(v.name)}</b><span class="hint">${esc(v.about || (v.kind === "clone" ? "ваш голос" : ""))}${readySamples.includes(v.id) ? "" : " · пробу ще не створено"}</span></div><button class="ghost" data-take="${esc(v.id)}">${v.id === $("voice").value ? "Обрано" : "Обрати"}</button></div>`;
+  $("lList").innerHTML = voiceGroups().map(([label, list]) => `<h3 class="group">${label}</h3>${list.map(row).join("")}`).join("");
+  $("openCompare").hidden = !info.compare.includes($("lang").value);
   $("lAll").hidden = heard().every(v => readySamples.includes(v.id)); $("lAll").disabled = jobNow();
   $("lList").querySelectorAll("[data-play]").forEach(b => { b.disabled = jobNow() && !readySamples.includes(b.dataset.play); b.onclick = () => playing === b.dataset.play ? player.pause() : readySamples.includes(b.dataset.play) ? play(b.dataset.play) : makeSamples([b.dataset.play], b.dataset.play); });
-  $("lList").querySelectorAll("[data-take]").forEach(b => b.onclick = () => { $("voice").value = b.dataset.take; showStyle(); drawVoices(); });
+  $("lList").querySelectorAll("[data-take]").forEach(b => b.onclick = () => { $("voice").value = b.dataset.take; keepVoice(); showStyle(); drawVoices(); });
 }
 async function play(id) {
   player.pause(); player.defaultPlaybackRate = +$("speed").value; player.src = "/api/sample.wav?" + new URLSearchParams({ voice:id, lang:$("lang").value, style:voiceStyle }); 
@@ -629,16 +636,16 @@ const makeSamples = (ids, first) => { const p = run(() => api("voice/sample", { 
 $("lAll").onclick = () => makeSamples(heard().map(v => v.id));
 // --- порівняння: один уривок, різні моделі, видно час роботи
 let cmpBase = "", cmpRows = [];
-async function loadCompare() { const r = await api("compare?" + new URLSearchParams({ voice:cmpBase, lang:"de", style:voiceStyle })); cmpRows = r.voices; $("cmpText").textContent = "«" + r.text + "»"; drawCompare(); }
+async function loadCompare() { const r = await api("compare?" + new URLSearchParams({ voice:cmpBase, lang:$("lang").value, style:voiceStyle })); cmpRows = r.voices; $("cmpText").textContent = "«" + r.text + "»"; drawCompare(); }
 function drawCompare() {
   const min = v => Math.max(1, Math.round(10 * v.took / v.length));
   $("cmpList").innerHTML = cmpRows.map((v, i) => `<div class="listen ${v.id === $("voice").value ? "on" : ""}"><button class="ghost play" data-cmp="${i}" ${v.file ? "" : "disabled"} aria-label="${playing === v.file && v.file ? "Зупинити" : "Послухати"} ${esc(v.name)}">${playing === v.file && v.file ? "■" : "▶"}</button><div><b>${esc(v.name)}</b><span class="hint">${v.now ? "як зараз" : esc(v.about)}${v.file ? ` · озвучка 10 хвилин триватиме приблизно ${min(v)} хв` : " · ще не озвучено"}</span></div><button class="ghost" data-cmptake="${i}">${v.id === $("voice").value ? "Обрано" : "Обрати"}</button></div>`).join("");
   $("cmpGo").hidden = cmpRows.every(v => v.file); $("cmpGo").disabled = jobNow();
   $("cmpList").querySelectorAll("[data-cmp]").forEach(b => b.onclick = async () => { const v = cmpRows[+b.dataset.cmp]; if (playing === v.file) return player.pause(); player.pause(); player.defaultPlaybackRate = 1; player.src = "/api/compare.wav?name=" + v.file; try { await player.play(); playing = v.file; } catch {} drawCompare(); });
-  $("cmpList").querySelectorAll("[data-cmptake]").forEach(b => b.onclick = () => { $("voice").value = cmpRows[+b.dataset.cmptake].id; showStyle(); drawVoices(); drawCompare(); });
+  $("cmpList").querySelectorAll("[data-cmptake]").forEach(b => b.onclick = () => { $("voice").value = cmpRows[+b.dataset.cmptake].id; keepVoice(); showStyle(); drawVoices(); drawCompare(); });
 }
 $("openCompare").onclick = async () => { player.pause(); cmpBase = $("voice").value; $("cmpMsg").textContent = ""; await loadCompare(); $("mListen").classList.remove("on"); $("mCompare").classList.add("on"); };
-$("cmpGo").onclick = () => run(() => api("compare", { voice:cmpBase, lang:"de", style:voiceStyle }), async () => { await loadCompare(); $("cmpMsg").textContent = cmpRows.every(v => v.file) ? "Готово, послухайте всі голоси." : "Деякі моделі не спрацювали, причина в журналі."; });
+$("cmpGo").onclick = () => run(() => api("compare", { voice:cmpBase, lang:$("lang").value, style:voiceStyle }), async () => { await loadCompare(); $("cmpMsg").textContent = cmpRows.every(v => v.file) ? "Готово, послухайте всі голоси." : "Деякі моделі не спрацювали, причина в журналі."; });
 $("openListen").onclick = async () => { voiceStyle = $("vstyle").value.trim().slice(0, 300); $("lMsg").textContent = jobNow() ? "Зараз іде інше завдання. Нові проби можна створити після нього." : ""; $("mListen").classList.add("on"); await loadSamples(); };
 new MutationObserver(() => { if (!$("mListen").classList.contains("on")) player.pause(); }).observe($("mListen"), { attributes:true, attributeFilter:["class"] });
 // --- сценарій частинами
@@ -663,7 +670,7 @@ async function hear(i, from = 0) {
 function again() { clearTimeout(later); if (bit >= 0) later = setTimeout(() => { if (bit >= 0) hear(bit, taker.currentTime / (taker.duration || 1)); }, 250); }  // повзунок чути одразу, з того самого місця
 taker.onended = taker.onpause = () => { bit = -1; if ($("mTry").classList.contains("on")) drawTry(); };
 $("openTry").onclick = () => { if (!$("text").value.trim()) return $("msg").textContent = "Спершу потрібен сценарій: напишіть тему або вставте свій текст."; $("yVoice").innerHTML = $("voice").innerHTML; $("yVoice").value = $("voice").value; $("mTry").classList.add("on"); loadTry(); };
-$("yVoice").onchange = () => { $("voice").value = $("yVoice").value; showStyle(); loadTry(); };
+$("yVoice").onchange = () => { $("voice").value = $("yVoice").value; keepVoice(); showStyle(); loadTry(); };
 $("yAll").onclick = () => record(bits.map((x, i) => i).filter(i => !bits[i].ready));
 new MutationObserver(() => { if (!$("mTry").classList.contains("on")) taker.pause(); }).observe($("mTry"), { attributes:true, attributeFilter:["class"] });
 $("openVoice").onclick = () => $("mVoice").classList.add("on"); $("mBig").onclick = () => $("mBig").classList.remove("on");

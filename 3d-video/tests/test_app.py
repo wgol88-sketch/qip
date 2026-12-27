@@ -87,7 +87,12 @@ class Voices(App):
         used = [x.split("-")[-2] for x in (self.tmp / "state.models").read_text().split()]
         self.assertEqual(used, ["CustomVoice"] * 2 + ["VoiceDesign"] * 3 + ["multilingual"] * 2)
         voices = self.call("/api/info")["voices"]
-        self.assertEqual({v["kind"] for v in voices if "sv" in v["langs"]}, {"cast"})
+        self.assertEqual({v["kind"] for v in voices if "sv" in v["langs"]}, {"cast", "live"})
+        info = self.call("/api/info")
+        ids = {v["id"]: v for v in info["voices"]}
+        for lang, top in info["best"].items():  # радимо лише тих, для кого мова рідна
+            self.assertTrue(lang == "uk" or all(lang in ids[i]["native"] for i in top), lang)
+        self.assertEqual((ids["preset:Ryan"]["native"], [i for i in ids if i.startswith("live:sv")]), (["en"], ["live:sv:vox", "live:sv:chatterbox"]))
         self.assertEqual(sum(v["kind"] == "cast" for v in voices if "de" in v["langs"]), 6)
 
         # порівняння: теперішній голос і живий диктор на трьох моделях, однакова тривалість попри різну частоту
@@ -102,7 +107,7 @@ class Voices(App):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}/api/compare.wav?name={rows[1]['file']}") as f:
             self.assertEqual(int.from_bytes(f.read(28)[24:28], "little"), 48000)
         with self.assertRaises(urllib.error.HTTPError):
-            self.call("/api/compare", {"voice": "preset:Ryan", "lang": "sv"})
+            self.call("/api/compare", {"voice": "preset:Ryan", "lang": "fr"})
         part = {"text": "Das Schiff fuhr los.", "lang": "de", "voice": "live:de:vox", "parts": [0]}
         self.call("/api/parts/record", part)
         self.assertEqual(self.wait()["error"], "")

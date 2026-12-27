@@ -17,19 +17,40 @@ CAST = [
 ]
 
 
-LIVE = Path(__file__).resolve().parent / "live"  # записи справжніх дикторів, які дозволили робити з них синтез (CC0)
-LIVE_ENGINES = [("vox", "VoxCPM2", "живий диктор, найновіша модель"), ("chatterbox", "Chatterbox", "той самий диктор, інша модель"), ("qwen", "Qwen", "той самий диктор, модель, що й у персонажів")]
+LIVE = Path(__file__).resolve().parent / "live"  # зразки голосів, з яких дозволено робити синтез (CC0)
+SPEAKERS = {"de": ("thorsten", "Торстен", "живий німецький диктор"), "en": ("joe", "Джо", "живий американець, низький голос"),
+            "es": ("dave", "Давід", "живий іспанець, вимова Іспанії"), "sv": ("svensk", "Свен", "шведський голос із Національної бібліотеки Швеції")}
+MODELS_LIVE = [("vox", "VoxCPM2", "найновіша модель"), ("chatterbox", "Chatterbox", "інша модель"), ("qwen", "Qwen", "модель, що й у персонажів")]
 PASSAGE = {"de": "Samstag, der sechsundzwanzigste Dezember. Nach dem Ende der Waffenruhe wurde Kyjiw in der Nacht erneut angegriffen. Nach Angaben des Rettungsdienstes wurden dreizehn Menschen verletzt. "
-                 "Moskau erklärt, man habe ein Heizkraftwerk getroffen. Unabhängig bestätigt ist das nicht."}  # уривок новин для порівняння голосів
+                 "Moskau erklärt, man habe ein Heizkraftwerk getroffen. Unabhängig bestätigt ist das nicht.",
+           "en": "The ship was only eight months old when the crew heard a sound like a cannon shot. Within minutes a crack had run across the deck and down both sides. Nobody had touched it, and the water was calm. So what breaks a steel hull in two?",
+           "es": "El barco tenía solo ocho meses cuando la tripulación oyó un ruido como un cañonazo. En pocos minutos, una grieta cruzó la cubierta y bajó por los dos costados. Nadie lo había tocado y el agua estaba en calma. ¿Qué puede partir en dos un casco de acero?",
+           "sv": "Fartyget var bara åtta månader gammalt när besättningen hörde en smäll som från en kanon. På några minuter löpte en spricka över däcket och ner längs båda sidorna. Ingen hade rört det, och vattnet var lugnt. Vad kan bryta ett skrov av stål mitt itu?"}  # той самий уривок різними голосами
+# Перші три для кожної країни. Універсальні голоси Qwen записані носіями англійської й китайської.
+BEST = {"de": ["live:de:vox", "cast:de:narrator", "cast:de:secret"], "en": ["live:en:vox", "cast:en:narrator", "preset:Ryan"],
+        "es": ["live:es:vox", "cast:es:narrator", "cast:es:host"], "sv": ["live:sv:vox", "cast:sv:narrator", "cast:sv:host"]}
+ENGLISH = ("Ryan", "Aiden")
+
+
+def best(lang):
+    return BEST.get(lang) or [f"cast:{lang}:narrator", f"cast:{lang}:host"]
+
+
+def native(v, lang):
+    """Чи це рідна мова голосу. Решта говорить нею з чужою інтонацією."""
+    return lang == "en" and v["speaker"] in ENGLISH if v["kind"] == "preset" else v.get("lang", lang) == lang
 
 
 def live():
-    """Справжній німецький диктор, той самий запис для кожної моделі."""
-    ref, text = LIVE / "thorsten.wav", LIVE / "thorsten.txt"
-    if not (ref.exists() and text.exists()):
-        return []
-    said = text.read_text(encoding="utf-8").strip()
-    return [{"id": f"live:de:{key}", "name": f"Торстен · {name}", "about": about, "kind": "live", "lang": "de", "engine": key, "ref_audio": str(ref), "ref_text": said, "ref_lang": "de"} for key, name, about in LIVE_ENGINES]
+    """Один диктор на країну, той самий зразок для кожної моделі."""
+    out = []
+    for lang, (stem, name, about) in SPEAKERS.items():
+        ref, text = LIVE / f"{stem}.wav", LIVE / f"{stem}.txt"
+        if ref.exists() and text.exists():
+            said = text.read_text(encoding="utf-8").strip()
+            out += [{"id": f"live:{lang}:{key}", "name": f"{name} · {model}", "about": f"{about}, {what}", "kind": "live", "lang": lang, "engine": key, "ref_audio": str(ref), "ref_text": said, "ref_lang": lang}
+                    for key, model, what in MODELS_LIVE if key != "qwen" or ENGINES.get(lang, "qwen") == "qwen"]
+    return out
 
 
 def engine(lang, voice=None):

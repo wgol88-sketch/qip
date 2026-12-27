@@ -339,10 +339,10 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
     def compared(self, vid, lang, style=""):
         """Голоси для порівняння: обраний зараз і живий диктор на кожній моделі."""
         if lang not in PASSAGE:
-            raise VideoError("Порівняння поки є лише для німецької.")
+            raise VideoError("Порівняння є для німецької, англійської, іспанської та шведської.")
         now = next((v for v in self.voices() if v["id"] == vid and speaks(v, lang) and v["kind"] not in ("live", "say")), None) or next(v for v in cast() if v["lang"] == lang)
         out = []
-        for x in [now] + live():
+        for x in [now] + [x for x in live() if x["lang"] == lang]:
             v = self.speaker({"voice": x, "lang": lang, "voice_style": (style or "").strip()[:300] if x is now else ""})
             v.update(name=x["name"], engine=engine(lang, v))
             f = VIDEO_DIR / "samples" / ("cmp-" + hashlib.sha1(json.dumps([PASSAGE[lang], v["engine"], v.get("speaker"), v.get("style"), v.get("ref_text"), Path(v.get("ref_audio") or "").name]).encode()).hexdigest()[:20] + ".wav")

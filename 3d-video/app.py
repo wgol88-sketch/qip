@@ -16,7 +16,7 @@ from docbrain import ALLOWED
 from style import PACE
 from brain import FORMATS, MODELS, BrainError, find_claude, plain_env
 from news import REGIONS
-from voices import COUNTRIES, speaks
+from voices import COUNTRIES, PASSAGE, best, native, speaks
 from studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, Studio, VideoError
 
 APP_NAME = "3D-відео"
@@ -107,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 return self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
             if path == "/api/info":
-                return self._json({"voices": [{**{k: v.get(k) for k in ("id", "name", "about", "kind", "lang")}, "langs": [x for x in LANGS if speaks(v, x)]} for v in studio.voices()], "langs": COUNTRIES, "aspects": list(SIZES), "models": MODELS,
+                return self._json({"voices": [{**{k: v.get(k) for k in ("id", "name", "about", "kind", "lang")}, "langs": [x for x in LANGS if speaks(v, x)], "native": [x for x in LANGS if speaks(v, x) and native(v, x)]} for v in studio.voices()], "langs": COUNTRIES, "best": {x: best(x) for x in LANGS}, "compare": list(PASSAGE), "aspects": list(SIZES), "models": MODELS,
                                    "formats": {k: v[0] for k, v in FORMATS.items()}, "pace": PACE, "regions": {k: v[0] for k, v in REGIONS.items()}, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
                                    "keys": sorted(studio.keys())})
             if path == "/api/claude":
