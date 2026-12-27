@@ -76,9 +76,9 @@ if text.startswith("Suggest topics"):
 elif text.startswith("YouTube package"):
     print(SEEN); count("package"); assert len(images) == 1
     n = len(re.findall(r"^\d+: (?:3D animation|photo|footage)", text, re.M)); assert n
-    C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", **k}
+    C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", "people": [], "tag": "", **k}
     out = {"titles": [{"text": f"Titel <{i}>", "why": "чому"} for i in range(5)], "description": "Der <erste> Satz.", "tags": ["Schiff", "schiff", "a, b"] + ["langer Suchbegriff %d" % i for i in range(60)],
-           "hashtags": ["#Schiff", "See Fahrt", "1942"], "covers": [C(0), C(1, side="right", mark="circle"), C(999, x=7, text="")], "prompt": "A ship", "prompt_side": "left"}
+           "hashtags": ["#Schiff", "See Fahrt", "1942"], "covers": [C(0, people=[{"frame": i, "x": .5, "y": .5, "head": .4} for i, x in enumerate(re.findall(r"^\d+: (\w[\w ]*),", text, re.M)) if x == "photo"][:2], tag="Stempel"), C(1, side="right", mark="circle"), C(999, x=7, text="")], "prompt": "A ship", "prompt_side": "left"}
 elif text.startswith("News desk, comparison of the press"):
     count("press"); urls = [f"https://{h}/a" for h in ("tagesschau.de", "polsatnews.pl", "zakon.kz", "rt.com")]
     print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Links: " + json.dumps([{"title": "t", "url": u} for u in urls])}]}}))
@@ -118,7 +118,7 @@ elif text.startswith("Write the news programme"):
     n = len(re.findall(r"^Story \d+", text, re.M)); assert "Kyiv says" in text and "PRESS agreed" in text and "responsibility is not established" in text
     out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "place": "Kyjiw, Ukraine", "lon": 30.5, "lat": 50.4, "text": ("Ein Video von RMF24 zeigt einen Blitz. " if i == n - 1 and "PROOF flash" in text else "") + f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen." + (" Auch heute zählten sie 7000 Menschen. Mehr ist nicht bekannt." if i == 0 else "")} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
 elif text.startswith("Judge these thumbnails"):
-    count("judge"); assert len(images) == 4
+    count("judge"); assert len(images) == 5
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}
 elif text.startswith("Plan a"):
     print(SEEN); count("outline")
@@ -131,6 +131,7 @@ elif text.startswith("Documentary topic"):
 elif "\nWrite chapter " in text:
     i = int(re.search(r"\nWrite chapter (\d+)", text).group(1)); count("chapter")
     assert ("(nothing yet)" in text) == (i == 1)
+    assert "Rules of the news desk" not in text or ("fact 0 5000" in text and "never name a culprit" in text)
     out = {"script": f"DOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."}
 elif "DOC" in text and text.startswith("Edit this narration"):
     out = {"script": text.split("Narration:\n")[1]}
@@ -140,6 +141,7 @@ elif "The narration is cut into" in text:
     n = int(re.search(r"cut into (\d+) shots", text).group(1)); a = count("plan")
     day = [I("Reveille", 6), I("Taps", 22)]
     gs = [G(type="timeline", title="Day", items=day, active=0, end=24), G(type="timeline", title="Day", items=day, active=1, end=24), G(type="stat", title="people", items=[I("", 5000)])]
+    if "daily news programme" in text: gs[2] = G(type="faces", title="Wer", items=[I("Ada Eins", sub="A"), I("Ben Zwei", sub="B")])
     out = {"shots": [{"show": f"ship {a} {i}", "video": i == 1, "queries": [f"ship {a} {i}", "navy"], "graphic": gs[i % 3], "subject": "USS Ship", **({"map": {"photo": i % 2 == 0, "places": [{"name": "Kiel", "lat": 54.3, "lon": 10.1, "kind": "city"}, {"name": "X", "lat": 999, "lon": 0, "kind": "city"}], "route": []}} if "antique sea chart" in text else {})} for i in range(n)], "models": [{"from": 0, "to": 2}] if "gets 3D animation" in text else []}
 elif text.startswith("Picture desk"):
     k = count("desk"); wish = text.split("The author writes now:\n")[1].split("\n\n")[0]

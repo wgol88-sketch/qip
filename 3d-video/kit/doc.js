@@ -14,7 +14,7 @@ window.boot = async (w, h) => {
   await Promise.all(['800 40px Inter', '500 20px Mono', 'italic 400 40px Chart', '700 40px Chart'].map(f => document.fonts.load(f, 'AaЖїé')));
 };
 window.load = async s => {
-  S = s; pic = back = null; if (s.wipe) { await wipe.load(s.wipe, W, H); return; } if (s.map) await chart.load(s, W, H, U); if (!s.src) return; pic = await image(s.src); if (s.map) return;
+  S = s; pic = back = null; if (s.wipe) { await wipe.load(s.wipe, W, H); return; } faces = s.graphic?.type === 'faces' ? await Promise.all(s.graphic.items.map(i => image('/media/' + i.file))) : []; if (s.map) await chart.load(s, W, H, U); if (!s.src) return; pic = await image(s.src); if (s.map) return;
   if (s.video) return;
   const r = (pic.width / pic.height) / (W / H);
   if (Math.min(r, 1 / r) < .62) { back = document.createElement('canvas'); back.width = W / 8; back.height = H / 8; const b = back.getContext('2d'); b.filter = `blur(${10 * U}px) brightness(.45)`; const k = Math.max(back.width / pic.width, back.height / pic.height) * 1.15; b.drawImage(pic, (back.width - pic.width * k) / 2, (back.height - pic.height * k) / 2, pic.width * k, pic.height * k); }
@@ -36,7 +36,23 @@ function quoted(p, t) {
   const X = tall ? x : x + bw + 80 * U, max = W - X - 90 * U, e = ez((t - .25) / .5), text = q.title.replace(/^[«"“„]|[»"”“]$/g, ''), [L, s] = wrap(text, 66 * U, max, tall ? 6 : 5), Y = tall ? y + bh + 190 * U : y + 190 * U; g.save(); g.globalAlpha = e; g.translate((1 - e) * 40 * U, 0);
   g.fillStyle = RED; font(150 * U); g.fillText('“', X - 6 * U, Y - s * .55); g.fillStyle = '#fff'; font(s); L.forEach((l, i) => g.fillText(l, X, Y + i * s * 1.2)); g.fillStyle = GOLD; fit(name, 36 * U, max); g.fillText(name, X, Y + L.length * s * 1.2 + 24 * U); g.restore();
 }
+// новини: люди поруч, хто на якому боці
+let faces = [];
+function crowd(t) {
+  const q = S.graphic, n = faces.length, b = g.createLinearGradient(0, 0, W, H); b.addColorStop(0, '#12295a'); b.addColorStop(1, '#070f20'); g.fillStyle = b; g.fillRect(0, 0, W, H);
+  const cols = tall ? Math.min(2, n) : n, rows = Math.ceil(n / cols), gap = 44 * U, w = Math.min((W - 200 * U - gap * (cols - 1)) / cols, (n < 3 ? 430 : 380) * U), h = Math.min(w * 1.2, (tall ? .3 : .47) * H), foot = 112 * U, x0 = (W - w * cols - gap * (cols - 1)) / 2, y0 = (tall ? .16 : .2) * H;
+  if (q.title) { g.save(); g.globalAlpha = S.prev ? 1 : ez(t / .4); g.textAlign = 'center'; g.fillStyle = GOLD; fit(q.title, 50 * U, W * .8); g.fillText(q.title, W / 2, y0 - 44 * U); g.restore(); }
+  faces.forEach((im, i) => {
+    const it = q.items[i], e = S.prev ? 1 : ez((t - .15 - i * .22) / .45); if (e <= 0) return; const on = q.active < 0 || q.active === i, x = x0 + (i % cols) * (w + gap), y = y0 + Math.floor(i / cols) * (h + foot + 60 * U);
+    g.save(); g.globalAlpha = e * (on ? 1 : .5); g.translate(x + w / 2, y + (h + foot) / 2 + (1 - e) * 70 * U); g.rotate((i % 2 ? 1 : -1) * .014); g.translate(-w / 2, -(h + foot) / 2); g.shadowColor = '#0009'; g.shadowBlur = 36 * U; g.shadowOffsetY = 14 * U; g.fillStyle = '#f7f4ec'; g.fillRect(-14 * U, -14 * U, w + 28 * U, h + foot + 14 * U); g.shadowColor = 'transparent';
+    g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); const low = Math.max(w / im.width, h / im.height), f = low * cl(it.head > .03 ? h * .42 / (it.head * im.height * low) : im.width > im.height ? 1.25 : 1.02, 1.02, 3.6), // обличчя на всіх картках однаково велике
+      iw = im.width * f, ih = im.height * f; g.drawImage(im, cl(w / 2 - it.x * iw, w - iw, 0), cl(h * .42 - it.y * ih, h - ih, 0), iw, ih); g.restore();
+    if (q.active === i) { g.strokeStyle = GOLD; g.lineWidth = 8 * U; g.strokeRect(-14 * U, -14 * U, w + 28 * U, h + foot + 14 * U); }
+    g.textAlign = 'center'; g.fillStyle = INK; fit(it.text, 38 * U, w - 10 * U); g.fillText(it.text, w / 2, h + 48 * U); if (it.sub) { g.fillStyle = '#5a6272'; fit(it.sub, 27 * U, w - 10 * U); g.fillText(it.sub, w / 2, h + 86 * U); } g.restore();
+  });
+}
 function photo(p, t) {
+  if (S.graphic?.type === 'faces') { crowd(t); return; }
   if (S.map) { chart.draw(g, t, pic); return; }
   if (S.news && S.graphic?.type === 'quote' && pic && !S.video) { quoted(p, t); return; }
   if (S.graphic?.type === 'person' && pic && !S.video) { portrait(p, t); return; }

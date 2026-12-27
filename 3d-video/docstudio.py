@@ -236,7 +236,10 @@ class DocMixin:
             p["clips"] = footage.clean(body.get("clips"))
             num = lambda v: float(v) if isinstance(v, (int, float)) else 0
             p["brand"] = re.sub(r"\s+", " ", str(body.get("brand") or "")).strip()[:24]
+            p["deep"] = bool(body.get("deep"))
             p["wipe"] = body.get("wipe") if body.get("wipe") in WIPES else ""
+            if p["deep"] and p["wipe"] == "map":  # один сюжет: місць для карти немає
+                p["wipe"] = "stripes"
             for c, x in zip([c for c in chapters if c["title"]], body.get("wheres") or []):
                 if isinstance(x, dict) and -180 <= num(x.get("lon")) <= 180 and -80 <= num(x.get("lat")) <= 80:
                     c["where"] = {"place": str(x.get("place") or "").strip()[:40], "lon": num(x.get("lon")), "lat": num(x.get("lat"))}
@@ -277,6 +280,7 @@ class DocMixin:
             self.place_proofs(p)
             self.fresh(p)
         self.pictures(p)
+        self.portraits(p)
         if p.get("mostly"):
             self.swap(p)
             p["mostly"] = False
@@ -412,7 +416,7 @@ class DocMixin:
             return None
         items, kind = g["items"][:7], g["type"]
         need = {"place": bool(g["title"]), "person": bool(g["title"]), "stat": bool(items and items[0]["value"] and g["title"]), "quote": bool(g["title"]), "chips": len(items) > 1,
-                "timeline": bool(items) and g["end"] > g["start"] and 0 <= g["active"] < len(items), "compare": len(items) > 1 and any(i["value"] > 0 for i in items), "list": len(items) > 1}
+                "timeline": bool(items) and g["end"] > g["start"] and 0 <= g["active"] < len(items), "compare": len(items) > 1 and any(i["value"] > 0 for i in items), "list": len(items) > 1, "faces": 1 < len(items) < 5 and all(i["text"].strip() for i in items)}
         return {**g, "items": items} if need.get(kind) else None
 
     # --- спільна модель
@@ -650,7 +654,46 @@ class DocMixin:
             near = next((m for j in range(k - 1, -1, -1) if (m := p["shots"][j].get("media")) and m["source"] not in ("Відео-доказ", "Telegram")), None)
             s["media"] = dict(near) if near else None
 
-    def look_at(self, p, found, brain, loose=False):
+    def portraits(self, p):
+        """Портрети для кадрів, де поруч стоять кілька людей. Кого не знайдено, того на картці не буде."""
+        have = p.setdefault("faces", {}) if p.get("style") == "news" else None
+        if have is None:
+            return
+        who = {i["text"]: i["sub"] for s in p["shots"] if (s.get("graphic") or {}).get("type") == "faces" for i in s["graphic"]["items"]}
+        todo = [n for n in who if n not in have]
+        if not todo:
+            return
+        brain, keys = self.doc_brain(p["model"]), self.sources(p)
+        for at in range(0, len(todo), ROWS):
+            self.heed(p)
+            self.stage("Шукаю портрети", at, len(todo))
+            names = todo[at:at + ROWS]
+            try:
+                with ThreadPoolExecutor(3) as pool:
+                    got = list(pool.map(lambda n: media.search([n, f"{n} portrait"], False, keys, self.log, self.cancelled.is_set, True, COLS, (), False, None, None, 40), names))
+            except media.MediaError as e:
+                self.log(f"⚠️ Портрети не знайдено: {e}")
+                return
+            box = {**p, "shots": {k: {"text": n, "show": f"a portrait of {n} ({who[n]}): this very person, named in the file name, one face, clearly visible. x and y are the centre of the face"} for k, n in enumerate(names)}}
+            rows = {r["row"]: r for r in self.look_at(box, dict(enumerate(got)), brain, heads=True)}
+            for k, n in enumerate(names):
+                r, spot = rows.get(k) or {"best": []}, {}
+                good = [got[k][i] for i in r["best"] if 0 <= i < len(got[k]) and got[k][i]["photo"]]
+                took = next((it for it in good[:2] if self.take(p, spot, it, r["x"], r["y"])), None)
+                have[n] = {**spot["media"], "head": min(1, max(0, float(r.get("head") or 0))) if took is good[0] else 0} if took else None
+            self.save(p)
+        if lost := [n for n in todo if not have.get(n)]:
+            self.log(f"⚠️ Не знайдено вільного портрета: {', '.join(lost)}.")
+
+    @staticmethod
+    def with_faces(p, g):
+        """Картка лише з тими, чий портрет є. Менше двох людей: картки немає."""
+        if not g or g["type"] != "faces":
+            return g
+        keep = [n for n, i in enumerate(g["items"]) if (p.get("faces") or {}).get(i["text"])]
+        return {**g, "items": [{**g["items"][n], **{k: p["faces"][g["items"][n]["text"]][k] for k in ("file", "x", "y", "head")}} for n in keep], "active": keep.index(g["active"]) if g["active"] in keep else -1} if len(keep) > 1 else None
+
+    def look_at(self, p, found, brain, loose=False, heads=False):
         """Збирає мініатюри в один аркуш: ряд на кожен кадр."""
         from PIL import Image, ImageDraw, ImageOps
         found = {k: v for k, v in found.items() if v}
@@ -691,7 +734,7 @@ class DocMixin:
         f = self.dir(p["id"]) / "choose.jpg"
         sheet.save(f, quality=80)
         try:
-            out = brain.choose(p["title"], rows, f, loose, p.get("rule", ""))
+            out = brain.choose(p["title"], rows, f, loose, p.get("rule", ""), heads)
             blank = sum(t is None for ts in got.values() for t in ts)
             if blank > len(rows):
                 self.log(f"⚠️ Не завантажилося мініатюр: {blank}.")
@@ -784,7 +827,7 @@ class DocMixin:
                 sounds += [{"kind": x["kind"], "at": x["at"] + start / FPS} for x in sub.get("sounds", [])]
                 k = q["to"]
             else:
-                m, g, c = s.get("media"), s.get("graphic"), p["chapters"][s["ch"]]
+                m, g, c = s.get("media"), self.with_faces(p, s.get("graphic")), p["chapters"][s["ch"]]
                 opens = first[s["ch"]] == k and c["title"] and s["ch"] and len(titles) > 1
                 lower = None
                 if opens and p.get("wipe") in WIPES:
@@ -799,16 +842,19 @@ class DocMixin:
                 before, after = shots[k - 1] if k else {}, shots[k + 1] if k + 1 < len(shots) else {}
                 spec = {"frames": edges[k + 1] - start, **({"lower": lower} if lower else {}), "file": m and m["file"], "video": bool(m and not m["photo"]), "duration": m and m.get("duration"), "x": m and m["x"], "y": m and m["y"],
                         "move": k, "lang": p["lang"], "graphic": g, "fade": k == len(shots) - 1}
+                if g and g["type"] == "faces":
+                    m = None  # картка закриває весь кадр, фото під нею не потрібне
+                    spec.update(file=None, video=False, duration=None)
                 if s.get("map"):
                     was = before.get("map") if k - 1 not in inside and before.get("ch") == s["ch"] else None
                     spec["map"] = {"places": s["map"]["places"], "route": s["map"]["route"], **({"from": {**was, "photo": bool(before.get("media"))}} if was else {})}
                 if p.get("style") == "news" and (tag := self.news_label(p, m)):
                     spec["tag"] = tag
-                if g and k - 1 not in inside and same_graphic(before.get("graphic"), g):
+                if g and k - 1 not in inside and same_graphic(before.get("graphic"), s["graphic"]):
                     spec["prev"] = {"active": before["graphic"]["active"]}
                 elif g:
                     sounds.append({"kind": "click", "at": t0 + .2})
-                spec["next"] = bool(g and k + 1 not in inside and same_graphic(g, after.get("graphic")))
+                spec["next"] = bool(g and k + 1 not in inside and same_graphic(s["graphic"], after.get("graphic")))
                 if p.get("wipe") in WIPES and k + 1 < len(shots) and k + 1 not in inside and first.get(after["ch"]) == k + 1 and p["chapters"][after["ch"]]["title"] and len(titles) > 1:
                     spec["leave"] = True
                 if p.get("style") == "news":

@@ -129,6 +129,13 @@ The first {count} will be used unless the author changes it, so among them must 
     return [stories[i] for i in order + lost]
 
 
+LAW = """- Your own wording: never copy sentences from the outlets. A quotation only when the notes contain the exact words, with the speaker; where they do, use one of up to 15 words in the longer stories, translated faithfully, in a sentence of its own with the speaker's name, so that it can stand on screen beside the portrait.
+- Every claim of a government, an army or a party keeps its owner in the sentence ("nach Angaben aus Kyjiw", "Moskau erklärt"). One owner per claim is enough, not one in every sentence, and it stands after the fact when the language allows. What is not confirmed is said to be so once per story, in changing words and tied to the exact point; never a stock sentence that returns in every story. No opinion, no mockery, no drama, no guesses about motives. Neutral words for all sides.
+- Where a story has a status "contradict" or "only one side", give each version one sentence with its owner, say what the evidence shows, and leave open who is responsible. Never decide it by how many countries or outlets say so, and never name a culprit the notes do not prove.
+- Deaths and injuries are said plainly and once, with the number and its source: the ordinary words of a news desk ("getötet", "ums Leben gekommen", "killed"). No euphemisms or altered spellings, no description of wounds, bodies or suffering, nothing that uses the dead for suspense.
+"""
+
+
 def rhythm(n, words):
     """Скільки слів кожній новині: перша найдовша, далі довгі й короткі чергуються. Однакові новини втомлюють."""
     share = [1.7 if not i else .65 if i % 3 == 2 and i < n - 1 else 1.15 if i % 3 == 1 else 1 for i in range(n)]
@@ -159,11 +166,7 @@ The whole programme in order (only for teasers and links, no facts to add from h
 - `text`: sentence 1 is the event itself in at most 12 words, understandable without the title; never open with a date, an office, a source or a subordinate clause. Then the one detail a viewer will remember: a number with a comparison, a place, an object, an act of a person. Then what it means for people there or for Europe, or what happens next. Finish on a fact or a date to watch, never on a summary.
 - Vary the openings: neighbouring stories never begin with the same construction ("In X ..."). Mix sentence lengths, most of them under 14 words. A name with a title only when the viewer needs it, at most two names per story; otherwise "der Bürgermeister", "die Ermittler".
 - A story marked "ends with a teaser" closes with one short sentence that points to a later story in the list and says truthfully what is coming, without inventing a mystery.
-- Your own wording: never copy sentences from the outlets. A quotation only when the notes contain the exact words, with the speaker; where they do, use one of up to 15 words in the longer stories, translated faithfully, in a sentence of its own with the speaker's name, so that it can stand on screen beside the portrait.
-- Every claim of a government, an army or a party keeps its owner in the sentence ("nach Angaben aus Kyjiw", "Moskau erklärt"). One owner per claim is enough, not one in every sentence, and it stands after the fact when the language allows. What is not confirmed is said to be so once per story, in changing words and tied to the exact point; never a stock sentence that returns in every story. No opinion, no mockery, no drama, no guesses about motives. Neutral words for all sides.
-- Where a story has a status "contradict" or "only one side", give each version one sentence with its owner, say what the evidence shows, and leave open who is responsible. Never decide it by how many countries or outlets say so, and never name a culprit the notes do not prove.
-- Deaths and injuries are said plainly and once, with the number and its source: the ordinary words of a news desk ("getötet", "ums Leben gekommen", "killed"). No euphemisms or altered spellings, no description of wounds, bodies or suffering, nothing that uses the dead for suspense.
-- `place`, `lon`, `lat`: where the story happens, for a map between the stories: town and country, or only the country, in {language}, up to 28 characters, with its true coordinates in degrees (west and south negative).
+{LAW}- `place`, `lon`, `lat`: where the story happens, for a map between the stories: town and country, or only the country, in {language}, up to 28 characters, with its true coordinates in degrees (west and south negative).
 - Short sentences for the ear. No bridge to the next story: a title card separates them. Round numbers where the exact one adds nothing. The text also stands on screen as subtitles, so numbers above twelve are written in digits ("3.000 Häuser", "19 Uhr 24"), never as long words.
 - `end`: one or two sentences, about 15 words, that close the programme without asking for a subscription.
 - `titles`: 3 honest video titles in {language}, up to 70 characters, the strongest event first and concrete (who did what, where), a second one after a slash or dash when it fits; one may be an honest question the programme answers; no capital-letter shouting, no "vom" plus date, nothing the programme does not show; when people died, name the event calmly and never lead with the dead as a lure. `description`: 3 sentences in {language}. `plot`: 2 sentences in Ukrainian about how the programme is built.
@@ -206,6 +209,15 @@ Only facts from the notes.""",
     return {"mode": "doc", "format": "news", "topic": f"Новини дня, {date}", "lang": lang, "titles": out["titles"][:3], "plot": out["plot"], "description": out["description"], "script": script,
             "sources": list({s["url"]: {"title": s["title"], "url": s["url"]} for x in stories for s in x["sources"] + (x.get("press") or {}).get("views", []) + (x.get("press") or {}).get("evidence", [])}.values()), "facts": every, "style_left": [x for t in texts for x in robotic(t, lang)][:20],
             "checks": [c for _, cs in got for c in cs], "wheres": [{k: s[k] for k in ("place", "lon", "lat")} for s in out["stories"]], "mechanism": -1, "words": count, "seconds": round(count / pace(lang))}
+
+
+def write_one(brain, story, lang, language, seconds, date, stage, log, draft, save):
+    """Окремий ролик про одну новину: план, пошук фактів до кожного розділу, текст, звірка."""
+    known = "\n".join(["- " + f for f in story["facts"]] + [f"- When: {story['when']}"] + ([f"- Disputed or attributed: {story['sides']}"] if story["sides"] else []) + press_notes(story.get("press")) + proof.note(story) + footage.note(story))
+    s = brain.write_doc(f"{story['title']} {story['what']}", lang, language, seconds / 60, "dossier", "", stage, draft, save, desk={"rules": LAW, "facts": known, "date": date})
+    own = [{"title": x["title"], "url": x["url"]} for x in story["sources"] + (story.get("press") or {}).get("views", []) + (story.get("press") or {}).get("evidence", [])]
+    log(f"Ролик про одну новину: слів {s['words']}.")
+    return {**s, "format": "news", "deep": True, "mechanism": -1, "wheres": [], "facts": known + "\n" + s["facts"], "sources": list({x["url"]: x for x in own + s["sources"]}.values())}
 
 
 class NewsMixin:
@@ -293,19 +305,41 @@ class NewsMixin:
         self.stage("")
 
     def write_news(self, body):
-        from studio import LANGS, VideoError, speed_of
+        from studio import LANGS, VIDEO_DIR, VideoError, speed_of
         saved = self.news()
         have, lang = saved["stories"], body.get("lang") if body.get("lang") in LANGS else "de"
         chosen = [have[int(i)] for i in dict.fromkeys(body.get("stories") or []) if 0 <= int(i) < len(have)]
         if not 1 <= len(chosen) <= MOST:
             raise VideoError(f"Оберіть від 1 до {MOST} новин.")
 
+        deep = bool(body.get("deep"))
+        if deep and len(chosen) != 1:
+            raise VideoError("Для окремого ролика оберіть одну новину.")
+
+        def alone(speed, date):
+            """Довга робота зберігається після кожного кроку: після ліміту вона триває з того самого місця."""
+            long = max(480, min(int(body.get("seconds") or 840), 1500)) * speed
+            want = [chosen[0]["title"], lang, round(long), date]
+            try:
+                draft = json.loads((VIDEO_DIR / "draft_one.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                draft = {}
+            draft = draft if draft.get("want") == want else {"want": want}
+            lock = threading.Lock()
+
+            def save():
+                with lock:
+                    self.save_json("draft_one.json", draft)
+            s = write_one(self.doc_brain(body.get("model")), chosen[0], lang, LANGS[lang][0], long, date, self.stage, self.log, draft, save)
+            (VIDEO_DIR / "draft_one.json").unlink(missing_ok=True)
+            return s
+
         def go():
             speed, date = speed_of(body), datetime.now().astimezone()
             self.compare_press(self.doc_brain(body.get("model")), chosen, datetime.now(timezone.utc))
             self.save_json("news.json", saved)
             self.find_footage(self.doc_brain(body.get("model")), chosen, lambda: self.save_json("news.json", saved))
-            s = write(self.doc_brain(body.get("model")), chosen, lang, LANGS[lang][0], max(120, min(int(body.get("seconds") or 540), 2400)) * speed, f"{date:%Y-%m-%d}", self.stage, self.log)
+            s = alone(speed, f"{date:%Y-%m-%d}") if deep else write(self.doc_brain(body.get("model")), chosen, lang, LANGS[lang][0], max(120, min(int(body.get("seconds") or 540), 2400)) * speed, f"{date:%Y-%m-%d}", self.stage, self.log)
             s["seconds"] = round(s["seconds"] / speed)
             s["proofs"] = [{"story": n, **{k: x["proof"][k] for k in ("id", "source", "page", "start", "length")}} for n, x in enumerate(chosen) if (x.get("proof") or {}).get("match") == "yes"]
             s["clips"] = [{"story": n, **{k: c[k] for k in ("channel", "n", "who")}} for n, x in enumerate(chosen) for c in (x.get("footage") or {}).get("clips", []) if not c["closed"]]

@@ -96,7 +96,10 @@ def gallery(page):
         name, m = html.unescape(alt[1]), re.search(r"/P(20\d{6})[^/]*$", src[1])
         if not m:
             continue
-        day = datetime.strptime(m[1], "%Y%m%d")
+        try:
+            day = datetime.strptime(m[1], "%Y%m%d")
+        except ValueError:  # P20264320: такого дня немає, решта галереї через це не зникає
+            continue
         by = re.search(r"White House Photo by ([^)]+)", name)
         out.setdefault(src[1], {"id": "wh-" + re.sub(r"[^\w-]", "", src[1].rsplit("/", 1)[1].rsplit(".", 1)[0]), "photo": True, "duration": 0, "at": day.timestamp(), "source": "Фото Білого дому", "page": src[1],
                                 "thumb": src[1] + "?w=600", "files": [(2048, 1365, src[1] + "?w=2048")], "author": f"White House Photo{' by ' + by[1].strip() if by else ''} (public domain)",

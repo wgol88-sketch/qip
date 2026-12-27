@@ -148,7 +148,7 @@ class ProofMixin:
             f = self.proof_dir() / f"{q['id']}.mp4"
             if q.get("placed") or not f.is_file() or q["story"] >= len(titled):
                 continue
-            shots = [k for k, s in enumerate(p["shots"]) if s["ch"] == titled[q["story"]] and k not in inside]
+            shots = [k for k, s in enumerate(p["shots"]) if (p.get("deep") or s["ch"] == titled[q["story"]]) and k not in inside]
             told = next((k for k in shots if SPOKEN.search(p["shots"][k]["text"])), None)
             if told is None:
                 self.log(f"⚠️ У тексті новини не згадано відео «{q['source']}», тому його не вставлено. Згадайте його в реченні або поставте через «Замінити».")

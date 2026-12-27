@@ -4,4 +4,5 @@ numpy>=1.26
 Pillow>=10
 imageio-ffmpeg>=0.5
 certifi
+onnxruntime>=1.20
 mlx-audio>=0.6.13; sys_platform == "darwin" and platform_machine == "arm64"

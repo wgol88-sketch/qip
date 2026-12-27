@@ -27,7 +27,7 @@ class App(unittest.TestCase):
             raise unittest.SkipTest("спільна основа")
         cls.tmp = Path(tempfile.mkdtemp())
         fakes.make_mlx(cls.tmp / "lib")
-        env = {**os.environ, "HOME": str(cls.tmp), "PYTHONPATH": f"{cls.tmp / 'lib'}:{ROOT}", "FAKE_STATE": str(cls.tmp / "state"), "VIDEO3D_NO_WINDOW": "1",
+        env = {**os.environ, "HOME": str(cls.tmp), "PYTHONPATH": f"{cls.tmp / 'lib'}:{ROOT}", "FAKE_STATE": str(cls.tmp / "state"), "VIDEO3D_NO_WINDOW": "1", "VIDEO3D_FAKE_CUT": "1",
                "VIDEO3D_PORT": str(cls.PORT), "VIDEO3D_HOME": str(cls.tmp / "video"), "VIDEO3D_VOICES": str(cls.tmp / "voices"), **fakes.make_claude(cls.tmp), **fakes.make_media(cls.tmp, ffmpeg_exe())}
         cls.app = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env, stdout=subprocess.DEVNULL)
         for _ in range(50):
@@ -324,6 +324,37 @@ class News(App):
         self.assertTrue(eu, j["log"])
         self.assertTrue(all(m["id"].startswith("eu-I-1-") and m["archival"] and "CC BY 4.0" in m["author"] for m in eu))
         self.assertFalse(any("Agency" in str(s.get("options")) or "P202612152" in str(s.get("options")) for s in p["shots"]))
+
+    def test_one_story(self):
+        """Окремий ролик про одну новину: після ліміту триває далі, люди стоять поруч на картці."""
+        day = time.strftime("%Y-%m-%d")
+        story = {"title": "Eins", "what": "Що", "when": "heute", "facts": ["Eins fact 0 5000 (DW)"], "sides": "", "weight": 5, "region": "de", "sources": [{"title": h, "url": f"https://{h}/1", "published": day} for h in ("dw.com", "bbc.co.uk")]}
+        (self.tmp / "video").mkdir(exist_ok=True)
+        (self.tmp / "video" / "news.json").write_text(json.dumps({"stories": [story, {**story, "title": "Zwei"}], "at": 1, "regions": ["de"], "count": 2}))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/news/write", {"stories": [0, 1], "deep": True, "lang": "de"})
+        ask = {"stories": [0], "deep": True, "lang": "de", "seconds": 480}
+        (self.tmp / "state.limit").touch()
+        self.call("/api/news/write", ask)
+        self.assertIn("Ліміт", self.wait()["error"])
+        (self.tmp / "state.limit").unlink()
+        self.call("/api/news/write", ask)
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        s = j["result"]
+        self.assertEqual((s["format"], s["deep"], s["script"].count("# Part"), (self.tmp / "state.claude").read_text().split("\n").count("outline")), ("news", True, 4, 1))
+        self.assertTrue({"https://dw.com/1", "https://navy.mil/x"} <= {x["url"] for x in s["sources"]})
+        pid = self.call("/api/create", {**s, "text": s["script"], "title": "E", "voice": "preset:Ryan", "visuals": "", "insert3d": "", "wipe": "map", "captions": True})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        d = self.tmp / "video" / "projects" / pid
+        p = json.loads((d / "project.json").read_text())
+        self.assertEqual((p["deep"], p["wipe"], p["video"], sorted(p["faces"])), (True, "stripes", "video.mp4", ["Ada Eins", "Ben Zwei"]))
+        self.assertTrue(all((d / "media" / m["file"]).exists() for m in p["faces"].values() if m), j["log"])
+        # обкладинка з вирізаними людьми й штампом
+        c = self.call("/api/project?id=" + pid)["seo"]["covers"][0]
+        self.assertEqual(c["tag"], "Stempel", j["log"])
+        self.assertEqual(len(list((d / "covers").glob("cut-*.png"))), 2, j["log"])
 
     def test_channels(self):
         self.addCleanup(lambda: (self.tmp / "video" / "channels.json").unlink(missing_ok=True))

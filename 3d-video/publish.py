@@ -13,12 +13,16 @@ WORDS = {  # заголовки службових частин опису мо�
     "ru": ("Главы", "Источники", "Фото и видео"), "fr": ("Chapitres", "Sources", "Photos et vidéos"), "it": ("Capitoli", "Fonti", "Foto e video"),
     "pt": ("Capítulos", "Fontes", "Fotos e vídeos"), "uk": ("Розділи", "Джерела", "Фото й відео"), "sv": ("Kapitel", "Källor", "Foto och film"),
 }
+PEOPLE = list_(obj(frame=dict(type="integer", description="number of the frame with this person"), x=dict(type="number", description="centre of the head in that frame, 0 left to 1 right"), y=dict(type="number", description="centre of the head, 0 top to 1 bottom"),
+                   head=dict(type="number", description="height of the head from chin to hair as a share of the frame height")))
 COVER = dict(frame=dict(type="integer", description="number of the frame on the contact sheet"), text=text_("1-4 short words in the language of the video"), accent=text_("one or two of those words to colour, copied exactly"),
              color=dict(type="string", enum=["yellow", "red", "orange", "cyan"]), side=dict(type="string", enum=["left", "right"], description="side for the text; the subject goes to the other side"),
              x=dict(type="number", description="centre of the subject in the frame, 0 left to 1 right"), y=dict(type="number", description="centre of the subject, 0 top to 1 bottom"), zoom=dict(type="number", description="1 to 2.2"),
              mark=dict(type="string", enum=["none", "circle", "arrow"]), mx=dict(type="number", description="marked detail in the frame, 0 to 1"), my=dict(type="number", description="0 to 1"), size=dict(type="number", description="mark radius, .08 to .3"),
+             people=PEOPLE, tag=text_("stamp of 1-2 short words in the language of the video, such as a place or a topic; empty if it adds nothing"),
              idea=text_("why a stranger would click, one sentence in Ukrainian"))
 COVER_RULES = """Thumbnail rules. It is seen at the size of a postage stamp on a phone, so: one large subject that reads at once, strong contrast, 1-4 words. The words do not repeat the title, they raise the question the title answers.
+Two kinds. `people` empty: one frame fills the picture. `people` with one or two entries: the program cuts these people out of real photographs and sets them large in front of the blurred `frame`. For news, politics and conflicts between people this is the stronger kind: two entries for a confrontation (the words then stand below them), one for a single decision or statement. Choose only public figures the video is about, each from a sharp photo with the whole head visible, not hidden by a microphone, a hand or another head, the head at least a tenth of the frame high; measure the head carefully; the expression suits the words, so nobody smiles beside a war. `frame` is then the background: a place or an object of the story, never a third person. No private people, victims or children.
 Do not choose a frame that is dark, blurry, crowded or needs explaining. Raise `zoom` when the subject is small. Use an arrow or circle only when one small detail is the whole point, and then place it exactly on that detail. The lower right corner is covered by the video length.
 Show and promise only what the video really contains. When the subject involves real deaths, a war or a disaster: no blood, bodies or people in distress in the frame, no numbers of dead and no lurid words on the thumbnail; the words name the place or the open question."""
 
@@ -50,7 +54,8 @@ def clean_cover(c, frames):
     return {"frame": n if 0 <= n < frames else 0, "text": " ".join(one_line(c.get("text", ""), 60).split()[:6]), "accent": one_line(c.get("accent", ""), 40),
             "color": c.get("color") if c.get("color") in ("yellow", "red", "orange", "cyan") else "yellow", "side": "right" if c.get("side") == "right" else "left",
             "x": num("x", .5, 0, 1), "y": num("y", .5, 0, 1), "zoom": num("zoom", 1, 1, 2.2), "mark": c.get("mark") if c.get("mark") in ("circle", "arrow") else "none",
-            "mx": num("mx", .5, 0, 1), "my": num("my", .5, 0, 1), "size": num("size", .16, .08, .3), "idea": one_line(c.get("idea", ""), 200)}
+            "people": [{"frame": int(q["frame"]), "x": min(1, max(0, float(q["x"]))), "y": min(1, max(0, float(q["y"]))), "head": min(1, max(.04, float(q["head"])))} for q in c.get("people") or [] if 0 <= int(q["frame"]) < frames][:2],
+            "tag": one_line(c.get("tag", ""), 22), "mx": num("mx", .5, 0, 1), "my": num("my", .5, 0, 1), "size": num("size", .16, .08, .3), "idea": one_line(c.get("idea", ""), 200)}
 
 
 def grab(src, out, size, at=None):
@@ -80,7 +85,7 @@ The image is a contact sheet of numbered frames from the video:
 {names}
 
 First search the web once or twice in {language}: which words people use for this subject and how existing videos on it are titled. Then write:
-- `titles`: 5 different titles, best first. At most 65 characters, the main search words near the beginning, natural {language}, no capital-letter shouting, no emoji, nothing the narration does not deliver.
+- `titles`: 5 different titles, best first. At most 65 characters, the main search words near the beginning, natural {language}. Each names the concrete thing (who, what, where) and leaves one real question open that the video answers; vary the kind: a fact with a number, an honest question, a contradiction, a consequence for the viewer, a plain search title. No capital-letter shouting, no emoji, nothing the narration does not deliver.
 - `description`: 110-180 words in short paragraphs. The first two sentences are what search shows: they name the subject in the words people type and raise the question. Then what the viewer will learn. No links, no hashtags, no chapter list, no request to subscribe; the program adds chapters and sources itself.
 - `tags`: 10-15 search phrases a viewer would type, from the exact subject to the broader topic, with common other spellings of names.
 - `hashtags`: 3-5, the first one is the subject.
@@ -100,7 +105,8 @@ Settings of each one:
 {said}
 
 {COVER_RULES}
-Look for: the subject cut off, hidden behind the words or too small; a mark that misses its detail; a dull or dark frame; words that say nothing. x, y, mx and my are measured in the original frame, not in the finished thumbnail.
+{"The image before the last one shows all of them at the size of a phone screen: what cannot be read or recognised there is too small." if len(images) > len(covers) + 1 else ""}
+Look for: two people who are not the ones the video is about, a badly cut out head (then leave `people` empty or take another photo); the subject cut off, hidden behind the words or too small; a mark that misses its detail; a dull or dark frame; words that say nothing. x, y, mx and my are measured in the original frame, not in the finished thumbnail.
 Return all {len(covers)} in the same order, with corrected settings where something is wrong and unchanged settings where it is good.""",
                      obj(covers=list_(obj(**COVER))), images=images)["covers"]
 
@@ -133,7 +139,7 @@ class PublishMixin:
             head += [""] + [f"{clock(0 if c is named[0] else c['start'])} {c['title']}" for c in named]
         sources = [f"{x['title']}: {x['url']}" for x in p.get("sources") or []]
         inside = self.inserted(p) if p.get("mode") == "doc" else {}
-        credit = sorted({f"{m['author']} / {m['source']}: {m['page']}" for k, s in enumerate(p.get("shots", [])) if k not in inside and (m := s.get("media")) and m.get("page")},
+        credit = sorted({f"{m['author']} / {m['source']}: {m['page']}" for m in [s.get("media") for k, s in enumerate(p.get("shots", [])) if k not in inside] + list((p.get("faces") or {}).values()) if m and m.get("page")},
                         key=lambda x: ("CC BY" not in x, x))  # де ліцензія вимагає автора, той рядок не відкидаємо
         tail = [""] + [" ".join(seo["hashtags"])] if seo.get("hashtags") else []
         while True:
@@ -153,7 +159,7 @@ class PublishMixin:
     # --- кадри для обкладинок
     def cover_frames(self, p):
         """Кадри без субтитрів і написів: 3D-сцени, фото й відео фільму."""
-        d, three, shots = self.dir(p["id"]), [], []
+        d, three, shots, faces = self.dir(p["id"]), [], [], []
         middle = lambda q, n: q["lines"][n]["start"] + (q["lines"][n + 1]["start"] - q["lines"][n]["start"] if n + 1 < len(q["lines"]) else q["duration"] - q["lines"][n]["start"]) / 2
         if p.get("mode") != "doc":
             three = [{"scene": p["id"], "t": round(middle(p, n), 3), "still": f"still-{n:03}.jpg", "name": x["text"]} for n, x in enumerate(p["lines"])]
@@ -168,10 +174,12 @@ class PublishMixin:
                 if m and k not in inside and not s.get("weak") and m["file"] not in seen and (d / "media" / m["file"]).exists():
                     seen.add(m["file"])
                     shots.append({"media": m["file"], "photo": bool(m["photo"]), "at": round(min(2, (m.get("duration") or 2) / 2), 2), "name": s.get("subject") or s["text"]})
+            faces = [{"media": m["file"], "photo": True, "at": 0, "name": f"portrait of {n}"} for n, m in (p.get("faces") or {}).items() if m and m["file"] not in seen and (d / "media" / m["file"]).exists()][:8]
+            shots = [x for x in shots if x["media"] not in {y["media"] for y in faces}]
         three = [x for x in three if (self.dir(x["scene"]) / x["still"]).exists()]
         even = lambda xs, n: xs if len(xs) <= n else [xs[i * len(xs) // n] for i in range(n)]
         n3 = min(len(three), max(SHEET_MAX // 2, SHEET_MAX - len(shots)))
-        return even(three, n3) + even(shots, SHEET_MAX - n3)
+        return faces + even(three, max(0, n3 - len(faces))) + even(shots, max(0, SHEET_MAX - max(n3, len(faces)))) if faces else even(three, n3) + even(shots, SHEET_MAX - n3)
 
     def small(self, p, x, out):
         """Маленька копія кадру для аркуша."""
@@ -218,7 +226,10 @@ class PublishMixin:
                         scenes.setdefault(x["scene"], []).append([x["t"], src])
                     else:
                         grab(d / "media" / x["media"], store / src, "'min(2560,iw)':-2", None if x["photo"] else x["at"])
-            jobs.append({**{k: c[k] for k in ("text", "accent", "color", "side", "x", "y", "zoom", "mark", "mx", "my", "size")}, "src": f"/covers/{src}", "out": f"cover-{i + 1}.jpg"})
+            people = [] if c.get("own") else self.cut_people(d, store, seo["frames"], c.get("people") or [])
+            if people is None:  # вирізати не вдалося: обкладинка з одного кадру краща за криву
+                c["people"] = []
+            jobs.append({"people": people or [], "tag": c.get("tag", ""), **{k: c[k] for k in ("text", "accent", "color", "side", "x", "y", "zoom", "mark", "mx", "my", "size")}, "src": f"/covers/{src}", "out": f"cover-{i + 1}.jpg"})
         todo, made = [], []
         try:
             for pid, want in scenes.items():
@@ -248,6 +259,47 @@ class PublishMixin:
                 shutil.rmtree(box, ignore_errors=True)
             (d / "cover.json").unlink(missing_ok=True)
 
+    def cut_people(self, d, store, frames, people):
+        """Вирізані люди для обкладинки. None, якщо хоч одного вирізати не вийшло."""
+        import cutout
+        out = []
+        for q in people:
+            x = frames[q["frame"]]
+            if "media" not in x:
+                return None
+            name = "cut-" + re.sub(r"[^\w-]", "", x["media"])[:60] + "-" + "-".join(str(round(q[k] * 1000)) for k in ("x", "y", "head"))
+            at = store / f"{name}.json"
+            try:
+                if not at.exists():
+                    if not cutout.model_file().exists():
+                        self.log("Перший раз завантажую модель, що вирізає людей для обкладинок: близько 225 МБ.")
+                    src = store / f"{name}.jpg"
+                    grab(d / "media" / x["media"], src, "'min(2560,iw)':-2", None if x["photo"] else x["at"])
+                    at.write_text(json.dumps(cutout.person(src, store / f"{name}.png", q["x"], q["y"], q["head"], self.cancelled.is_set)))
+                    src.unlink(missing_ok=True)
+                head = json.loads(at.read_text())
+            except Exception as e:  # без моделі чи інтернету обкладинка просто буде з одного кадру
+                self.log(f"⚠️ Людину для обкладинки не вирізано: {str(e)[:120]}")
+                return None
+            if not head:
+                return None
+            out.append({"src": f"/covers/{name}.png", **head})
+        return out
+
+    def phone_view(self, d, n, out):
+        """Усі обкладинки такими, як їх видно в телефоні."""
+        from PIL import Image
+        small = [Image.open(d / f"cover-{i + 1}.jpg").convert("RGB") for i in range(n)]
+        for im in small:
+            im.thumbnail((168, 168))
+        sheet = Image.new("RGB", (sum(im.width + 12 for im in small) + 12, max(im.height for im in small) + 24), "white")
+        x = 12
+        for im in small:
+            sheet.paste(im, (x, 12))
+            x += im.width + 12
+        sheet.save(out, quality=90)
+        return out
+
     # --- дії
     def make_package(self, p):
         from studio import LANGS, VIDEO_DIR, VideoError
@@ -273,7 +325,7 @@ class PublishMixin:
             self.draw_covers(p, seo, every)
             self.stage("Claude переглядає обкладинки")
             try:
-                fixed = [clean_cover(c, len(frames)) for c in judge_covers(brain, p, seo["covers"], [d / f"cover-{i + 1}.jpg" for i in every] + [sheet])]
+                fixed = [clean_cover(c, len(frames)) for c in judge_covers(brain, p, seo["covers"], [d / f"cover-{i + 1}.jpg" for i in every] + [self.phone_view(d, len(seo["covers"]), work / "phone.jpg"), sheet])]
             except BrainError as e:  # обкладинки вже є, перегляд лише покращує їх
                 if self.cancelled.is_set():
                     raise
@@ -338,7 +390,7 @@ class PublishMixin:
             else:
                 i = int(i)
                 c = seo["covers"][i]
-                new = clean_cover({**c, **{k: body[k] for k in ("text", "accent", "side", "color") if k in body}}, len(seo["frames"]))
+                new = clean_cover({**c, **{k: body[k] for k in ("text", "accent", "side", "color", "tag") if k in body}}, len(seo["frames"]))
                 if new["side"] != c["side"] and c.get("own"):
                     new["x"] = .5
                 seo["covers"][i] = {**new, **({"own": c["own"]} if c.get("own") else {})}
@@ -352,4 +404,4 @@ class PublishMixin:
         if not seo or not p.get("video"):
             return None
         return {**{k: seo.get(k) for k in ("titles", "tags", "hashtags", "prompt", "built")}, "about": self.about(p),
-                "covers": [{**{k: c.get(k) for k in ("text", "accent", "side", "color", "idea")}, "own": bool(c.get("own")), "file": f"cover-{i + 1}.jpg"} for i, c in enumerate(seo["covers"])]}
+                "covers": [{**{k: c.get(k) for k in ("text", "accent", "side", "color", "idea", "tag")}, "own": bool(c.get("own")), "file": f"cover-{i + 1}.jpg"} for i, c in enumerate(seo["covers"])]}

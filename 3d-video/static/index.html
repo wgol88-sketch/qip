@@ -296,6 +296,7 @@ function youtube(p) {
   return `<section class="yt"><div class="line"><h2>Для YouTube</h2><button class="ghost" id="ytMake" ${dis}>Придумати заново</button></div>
     <div><h3>Обкладинки</h3></div><div class="covers">${s.covers.map((c, i) => `<div><img src="${media(c.file, s.built)}" alt="Обкладинка ${i + 1}: ${esc(c.text)}"><span class="hint">${esc(c.idea)}</span>
       <input type="text" value="${esc(c.text)}" data-ctext="${i}" aria-label="Напис на обкладинці ${i + 1}" maxlength="60" ${dis}>
+      <input type="text" value="${esc(c.tag || "")}" data-ctag="${i}" aria-label="Штамп у кутку обкладинки ${i + 1}" placeholder="Штамп у кутку, можна порожньо" maxlength="22" ${dis}>
       <div class="line"><button class="ghost" data-cdraw="${i}" ${dis}>Змінити напис</button><button class="ghost" data-cside="${i}" ${dis}>Текст ${c.side === "left" ? "праворуч" : "ліворуч"}</button><select data-ccolor="${i}" aria-label="Колір слова" style="width:auto" ${dis}>${Object.entries(colors).map(([k, v]) => `<option value="${k}" ${k === c.color ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")}</div>
     <div class="line" style="align-items:flex-start"><div><h3>Обкладинка з Nano Banana</h3><span class="hint">Скопіюйте запит, вставте в Gemini, збережіть картинку й завантажте сюди. Напис програма додасть сама.</span></div><div class="line"><button class="ghost" data-copy="prompt">Копіювати запит</button><button class="ghost" id="ytOwn" ${dis}>Завантажити картинку</button><input type="file" id="ytFile" accept=".jpg,.jpeg,.png,.webp" hidden></div></div>
     <div><h3 style="margin-bottom:8px">Назва</h3><ol>${s.titles.map((t, i) => `<li class="line"><div>${esc(t.text)}<br><span class="hint">${t.text.length} знаків · ${esc(t.why)}</span></div><button class="ghost" data-title-copy="${i}">Копіювати</button></li>`).join("")}</ol></div>
@@ -309,8 +310,8 @@ function bindYoutube(p) {
   const text = { prompt:s.prompt, about:s.about, tags:s.tags.join(", "), hashtags:s.hashtags.join(" ") };
   all("[data-copy]").forEach(b => b.onclick = () => copy(text[b.dataset.copy], b)); all("[data-title-copy]").forEach(b => b.onclick = () => copy(s.titles[b.dataset.titleCopy].text, b));
   all(".covers img").forEach(i => i.onclick = () => { $("bigImg").src = i.src; $("mBig").classList.add("on"); });
-  const words = i => $("view").querySelector(`[data-ctext="${i}"]`).value;
-  all("[data-cdraw]").forEach(b => b.onclick = () => redraw(+b.dataset.cdraw, { text:words(b.dataset.cdraw) })); all("[data-ctext]").forEach(t => t.onkeydown = e => { if (e.key === "Enter") redraw(+t.dataset.ctext, { text:t.value }); });
+  const words = i => $("view").querySelector(`[data-ctext="${i}"]`).value, tag = i => $("view").querySelector(`[data-ctag="${i}"]`).value;
+  all("[data-cdraw]").forEach(b => b.onclick = () => redraw(+b.dataset.cdraw, { text:words(b.dataset.cdraw), tag:tag(b.dataset.cdraw) })); all("[data-ctext], [data-ctag]").forEach(t => t.onkeydown = e => { const i = t.dataset.ctext ?? t.dataset.ctag; if (e.key === "Enter") redraw(+i, { text:words(i), tag:tag(i) }); });
   all("[data-cside]").forEach(b => b.onclick = () => redraw(+b.dataset.cside, { text:words(b.dataset.cside), side:s.covers[b.dataset.cside].side === "left" ? "right" : "left" })); all("[data-ccolor]").forEach(b => b.onchange = () => redraw(+b.dataset.ccolor, { text:words(b.dataset.ccolor), color:b.value }));
   $("ytOwn").onclick = () => $("ytFile").click(); $("ytFile").onchange = () => { const f = $("ytFile").files[0]; if (f) run(async () => api("cover", { id:p.id, file:await upload(f) })); };
 }
@@ -412,7 +413,7 @@ async function poll() {
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
     if (chatWaits()) await loadChat();
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
-    document.querySelectorAll("#mVoice button:not([data-close]), #nWrite, #nClips, #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
+    document.querySelectorAll("#mVoice button:not([data-close]), #nWrite, #nClips, [data-deep], #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
     document.querySelectorAll("#ytMake, #ytOwn, .covers button, .covers input, .covers select").forEach(b => b.disabled = j.running);
     if (!j.running) {
       polling = false; const f = after; after = null;
@@ -483,7 +484,7 @@ function proofCard(s, i) {
 function showNews(r) {
   closed = project?.id || closed; project = null; loadProjects(); const safe = u => /^https?:/.test(u) ? esc(u) : "#", when = new Date(r.at * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" });
   $("view").innerHTML = `<div class="head"><h2>Новини дня</h2><button class="ghost" data-shut>✕ Закрити</button></div><p class="hint">Зібрано: ${when}. Зніміть позначку з того, що не потрібно. Перевірте джерела: свіжі новини часто уточнюють.</p>
-    <div class="line" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="nWrite"></button><button class="ghost" id="nClips">🎬 Знайти відео до вибраних</button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}${pressCard(s.press)}${footageCard(s, i)}${proofCard(s, i)}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
+    <div class="line" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="nWrite"></button><button class="ghost" id="nClips">🎬 Знайти відео до вибраних</button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}<div><button class="ghost" data-deep="${i}">🎞 Окремий ролик лише про це, 14 хв</button></div>${pressCard(s.press)}${footageCard(s, i)}${proofCard(s, i)}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
   const count = () => { const n = newsPick().length; $("nWrite").textContent = `Написати випуск (новин: ${n})`; $("nWrite").disabled = $("nClips").disabled = !n || jobNow(); }; document.querySelectorAll("[data-story]").forEach(b => b.onchange = count); count();
   document.querySelectorAll("[data-proof]").forEach(b => b.onclick = async () => {
     const box = b.closest("details"), f = box.querySelector("input[type=file]").files[0], msg = box.querySelector(".err"); msg.textContent = ""; if (!await ready()) return;
@@ -493,6 +494,7 @@ function showNews(r) {
   document.querySelectorAll("[data-noclip]").forEach(b => b.onclick = async () => { await api("news/footage", { stories:[+b.dataset.noclip], remove:b.dataset.page }); showNews(await api("news")); });
   document.querySelectorAll("[data-noproof]").forEach(b => b.onclick = async () => { await api("news/proof", { story:+b.dataset.noproof, remove:true }); showNews(await api("news")); });
   $("nClips").onclick = async () => { const keep = newsPick(); if (await ready()) run(() => api("news/footage", { stories:keep, model:$("model").value }), r => { showNews(r); document.querySelectorAll("[data-story]").forEach(b => b.checked = keep.includes(+b.dataset.story)); count(); }); };
+  document.querySelectorAll("[data-deep]").forEach(b => b.onclick = async () => { if (await ready()) run(() => api("news/write", { stories:[+b.dataset.deep], deep:true, seconds:840, lang:$("lang").value, speed:+$("speed").value, model:$("model").value }), s => takeScript(s)); });
   $("nWrite").onclick = async () => { if (await ready()) run(() => api("news/write", { stories:newsPick(), lang:$("lang").value, seconds:+$("nSecs").value, speed:+$("speed").value, model:$("model").value }), s => takeScript(s)); };
 }
 function drawChannels(list) {
@@ -527,7 +529,7 @@ $("go").onclick = async () => {
   run(async () => {
     const m = $("music").files[0];
     const { id } = await api("create", { mode, visuals:$("visuals").value, format:script?.format || $("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, look:$("look").value, model:$("model").value,
-      captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "", proofs:script?.proofs || [], clips:script?.clips || [], wheres:script?.wheres || [], brand:localStorage.getItem("newsBrand") || "", wipe:localStorage.getItem("newsWipe") ?? "stripes" });
+      captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "", proofs:script?.proofs || [], clips:script?.clips || [], wheres:script?.wheres || [], deep:!!script?.deep, brand:localStorage.getItem("newsBrand") || "", wipe:localStorage.getItem("newsWipe") ?? "stripes" });
     await open(id);
   });
 };
