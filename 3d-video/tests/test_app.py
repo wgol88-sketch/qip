@@ -352,6 +352,13 @@ class News(App):
         self.assertEqual((p["deep"], p["wipe"], p["video"], sorted(p["faces"])), (True, "stripes", "video.mp4", ["Ada Eins", "Ben Zwei"]))
         self.assertTrue(all((d / "media" / m["file"]).exists() for m in p["faces"].values() if m), j["log"])
         # обкладинка з вирізаними людьми й штампом
+        self.assertEqual([c["look"] for c in self.call("/api/project?id=" + pid)["seo"]["covers"]], ["plates", "clean", "big"])
+        was = (d / "cover-1.jpg").read_bytes()
+        self.call("/api/cover", {"id": pid, "cover": 0, "look": "issue"})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertNotEqual((d / "cover-1.jpg").read_bytes(), was)
+        self.call("/api/cover", {"id": pid, "cover": 0, "look": "big"})
+        self.assertEqual(self.wait()["error"], "")
         c = self.call("/api/project?id=" + pid)["seo"]["covers"][0]
         self.assertEqual(c["tag"], "Stempel", j["log"])
         self.assertEqual(len(list((d / "covers").glob("cut-*.png"))), 2, j["log"])

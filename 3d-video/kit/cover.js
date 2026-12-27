@@ -24,10 +24,54 @@ async function people(s, g, W, H) {
     g.filter = 'contrast(1.08) saturate(1.12) brightness(1.04)'; g.drawImage(im, x0 + m, y0 + m, w, h); g.filter = 'none'; g.restore();
   }
 }
+// картинка в межах прямокутника, предмет якнайближче до його середини
+function put(g, im, x, y, w, h, fx, fy, zoom = 1, shift = 0) {
+  const k = Math.max(w / im.width, h / im.height) * zoom, iw = im.width * k, ih = im.height * k, cl = (v, a, b) => Math.min(b, Math.max(a, v));
+  g.imageSmoothingQuality = 'high'; g.filter = 'contrast(1.1) saturate(1.18) brightness(1.05)'; g.drawImage(im, x + cl(w / 2 - fx * iw + shift, w - iw, 0), y + cl(h * .45 - fy * ih, h - ih, 0), iw, ih); g.filter = 'none';
+}
+// кілька фото поруч за похилими лініями
+function panels(g, W, H, all, line) {
+  const n = all.length, tall = H > W, L = tall ? H : W, T = tall ? W : H, lean = tall ? T * .1 : T * .16, at = i => i <= 0 ? -L : i >= n ? 2 * L : L * i / n, pt = (a, b) => tall ? g.lineTo(b, a) : g.lineTo(a, b);
+  all.forEach((p, i) => {
+    const a = i ? at(i) - lean / 2 : 0, b = i < n - 1 ? at(i + 1) + lean / 2 : L; g.save(); g.beginPath(); pt(at(i) + (i ? lean / 2 : 0), 0); pt(at(i + 1) + (i < n - 1 ? lean / 2 : 0), 0); pt(at(i + 1) - (i < n - 1 ? lean / 2 : 0), T); pt(at(i) - (i ? lean / 2 : 0), T); g.closePath(); g.clip();
+    tall ? put(g, p.im, 0, a, W, b - a, p.x, p.y, p.zoom || 1) : put(g, p.im, a, 0, b - a, H, p.x, p.y, p.zoom || 1); g.restore();
+  });
+  g.save(); g.strokeStyle = line; g.lineWidth = Math.min(W, H) * .013; g.shadowColor = '#0008'; g.shadowBlur = Math.min(W, H) * .02;
+  for (let i = 1; i < n; i++) { g.beginPath(); pt(at(i) + lean / 2 * 1.1, -T * .05); pt(at(i) - lean / 2 * 1.1, T * 1.05); g.stroke(); } g.restore();
+}
+const RED = '#d5001c', sized = (g, text, size, wide) => { g.font = `${size}px Head`; const w = g.measureText(text).width; if (w > wide) { size *= wide / w; g.font = `${size}px Head`; } return size; };
+// випуск дня: фото різних новин, головне слово, дата й червона смуга
+function issue(s, g, W, H, all) {
+  const u = Math.min(W, H), tall = H > W, bw = W * (tall ? .84 : .64), bh = u * .25, y = tall ? H * .86 - bh : H - bh, m = u * .045; panels(g, W, H, all, RED);
+  let q = g.createLinearGradient(0, y - u * .5, 0, y); q.addColorStop(0, 'rgba(0,0,0,0)'); q.addColorStop(1, 'rgba(0,0,0,.72)'); g.fillStyle = q; g.fillRect(0, y - u * .5, W, H);
+  q = g.createLinearGradient(0, y, 0, y + bh); q.addColorStop(0, '#ea1230'); q.addColorStop(1, '#a80016'); g.fillStyle = q; g.beginPath(); g.moveTo(0, y); g.lineTo(bw, y); g.lineTo(bw - bh * .22, y + bh); g.lineTo(0, y + bh); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, y - u * .012); g.lineTo(bw + bh * .01, y - u * .012); g.lineTo(bw, y); g.lineTo(0, y); g.fill();
+  g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.lineJoin = 'round'; let z = sized(g, s.band, bh * .86, bw - m * 2.6); g.fillText(s.band, m, y + bh / 2 + z * .43);
+  const day = new Intl.DateTimeFormat(s.lang, { day: 'numeric', month: 'long' }).format(new Date(s.date + 'T12:00')).toUpperCase(); let up = y - u * .055; const say = (t, size) => { z = sized(g, t, size, W * (tall ? .9 : .6)); g.strokeStyle = '#000'; g.lineWidth = z * .1; g.strokeText(t, m, up); g.fillText(t, m, up); up -= z * 1.12; };
+  say(day, u * .085); if (s.text.trim()) say(s.text.trim().toUpperCase(), u * .2);
+}
+// плашки: велике фото, друге в колі, біла й червона плашка зі словами
+function plates(s, g, W, H, all) {
+  const u = Math.min(W, H), tall = H > W, m = u * .04, w = s.text.trim().toUpperCase().split(/\s+/).filter(Boolean), hot = (s.accent || '').toUpperCase().split(/\s+/).filter(Boolean), ends = hot.length && hot.length < w.length && w.slice(-hot.length).map(norm).join() === hot.map(norm).join(), cut = ends ? w.length - hot.length : Math.ceil(w.length / 2), rows = [w.slice(0, cut).join(' '), w.slice(cut).join(' ')].filter(Boolean);
+  const inset = tall ? null : all[1], right = s.x < .5; if (tall) panels(g, W, H, all.slice(0, 2), RED); else put(g, all[0].im, 0, 0, W, H, s.x, s.y, Math.max(s.zoom || 1, inset ? 1.12 : 1), inset ? (right ? -W * .16 : W * .16) : 0);
+  if (inset) { const r = u * .3, cx = right ? W * .8 : W * .2, cy = u * .34; g.save(); g.shadowColor = '#000b'; g.shadowBlur = u * .04; g.fillStyle = RED; g.beginPath(); g.arc(cx, cy, r + u * .014, 0, 7); g.fill(); g.restore(); g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 7); g.clip(); put(g, inset.im, cx - r, cy - r, r * 2, r * 2, inset.x, inset.y, inset.zoom || 1); g.restore(); }
+  const q = g.createLinearGradient(0, H * .5, 0, H); q.addColorStop(0, 'rgba(0,0,0,0)'); q.addColorStop(1, 'rgba(0,0,0,.6)'); g.fillStyle = q; g.fillRect(0, H * .5, W, H);
+  let y = tall ? H * .84 : H - m; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  rows.map((t, i) => [t, rows.length < 2 || i]).reverse().forEach(([t, red]) => { const z = sized(g, t, u * .165, W * (tall ? .84 : .74)), pad = z * .22, h = z * 1.32, wide = g.measureText(t).width + pad * 2; y -= h; g.save(); g.shadowColor = '#000a'; g.shadowBlur = u * .025; g.fillStyle = red ? RED : '#fff'; g.beginPath(); g.roundRect(m, y, wide, h, z * .1); g.fill(); g.restore(); g.fillStyle = red ? '#fff' : '#0b0b0d'; g.fillText(t, m + pad, y + h / 2 + z * .43); y -= u * .012; });
+}
+// чисте фото або двоє поруч, рамка й назва каналу
+function clean(s, g, W, H, all) {
+  const u = Math.min(W, H), pen = u * .028, tone = s.color === 'red' ? RED : COLORS[s.color] || RED; panels(g, W, H, all.slice(0, 2), '#fff');
+  g.strokeStyle = tone; g.lineWidth = pen * 2; g.strokeRect(0, 0, W, H); const name = (s.brand || '').trim().toUpperCase(); if (!name) return;
+  const z = sized(g, name, u * .082, W * .5), h = z * 1.5, w = g.measureText(name).width + z * .8; g.fillStyle = tone; g.fillRect(0, H - h - pen, w + pen, h + pen); g.fillStyle = s.color === 'red' ? '#fff' : '#0b0b0d'; g.textBaseline = 'alphabetic'; g.fillText(name, pen + z * .3, H - pen - h / 2 + z * .43);
+}
 window.cover = async s => {
   const W = s.width, H = s.height, tall = H > W, cv = document.createElement('canvas'), g = cv.getContext('2d'); cv.width = W; cv.height = H;
   const crowd = s.people?.length, im = await open(s.src); await document.fonts.load('100px Head', s.text + ' ' + (s.tag || '') + ' AБ');
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), left = s.side !== 'right', words = s.text.trim().split(/\s+/).filter(Boolean);
+  if (s.look && s.look !== 'big') {
+    await document.fonts.load('100px Head', s.band + (s.brand || '') + s.lang + 'ÄÖÜабвЯ'); const all = [{ im, x: s.x, y: s.y, zoom: s.zoom }]; for (const m of s.more || []) all.push({ ...m, im: await open(m.src) });
+    ({ issue, plates, clean })[s.look](s, g, W, H, all); if (s.tag && s.look === 'plates') stamp(g, s.tag, all[1] && s.x >= .5 ? W * .965 : W * .035, H * .045, Math.min(W, H) * .06, !!(all[1] && s.x >= .5)); return cv.toDataURL('image/jpeg', .93);
+  }
   if (crowd) await people(s, g, W, H);
   // предмет стає навпроти тексту; якщо для цього бракує картинки, її трохи збільшено
   const tx = !words.length ? W / 2 : tall ? W / 2 : W * (left ? .67 : .33), ty = tall && words.length ? H * .6 : H * .5, base = Math.max(W / im.width, H / im.height), fx = clamp(s.x, .05, .95), fy = clamp(s.y, .05, .95);

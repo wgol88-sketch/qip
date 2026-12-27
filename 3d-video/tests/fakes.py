@@ -76,7 +76,7 @@ if text.startswith("Suggest topics"):
 elif text.startswith("YouTube package"):
     print(SEEN); count("package"); assert len(images) == 1
     n = len(re.findall(r"^\d+: (?:3D animation|photo|footage)", text, re.M)); assert n
-    C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", "people": [], "tag": "", **k}
+    C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", "people": [], "tag": "", "more": [{"frame": (i + j) % n, "x": .5, "y": .5, "zoom": 1.5} for j in (1, 2)], **k}
     out = {"titles": [{"text": f"Titel <{i}>", "why": "чому"} for i in range(5)], "description": "Der <erste> Satz.", "tags": ["Schiff", "schiff", "a, b"] + ["langer Suchbegriff %d" % i for i in range(60)],
            "hashtags": ["#Schiff", "See Fahrt", "1942"], "covers": [C(0, people=[{"frame": i, "x": .5, "y": .5, "head": .4} for i, x in enumerate(re.findall(r"^\d+: (\w[\w ]*),", text, re.M)) if x == "photo"][:2], tag="Stempel"), C(1, side="right", mark="circle"), C(999, x=7, text="")], "prompt": "A ship", "prompt_side": "left"}
 elif text.startswith("News desk, comparison of the press"):
