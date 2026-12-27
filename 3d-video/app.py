@@ -116,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(studio.job)
             if path == "/api/script":
                 return self._json({"script": studio.last_script()})
+            if path == "/api/channels":
+                return self._json({"channels": studio.channels()})
             if path == "/api/news":
                 return self._json(studio.news())
             if path == "/api/topics":
@@ -175,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.change(body)
         if path == "/api/topics":
             return studio.start(None, studio.find_topics, body)
+        if path == "/api/channels":
+            return studio.save_channels(body)
         if path == "/api/news":
             return studio.start_news(body)
         if path == "/api/news/write":

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from brain import BrainError, list_, obj, text_
+from fresh import SOURCE
 from style import pace, robotic
 
 REGIONS = {
@@ -210,5 +211,7 @@ class NewsMixin:
 
     @staticmethod
     def news_label(p, m):
-        """Глядач має бачити, що це не зйомка самої події."""
+        """Глядач має бачити, що це не зйомка самої події, а для свіжих кадрів, хто їх зняв."""
+        if m and m.get("credit"):
+            return f"{SOURCE.get(p['lang'], 'Source')}: {m['credit']}"
         return LABELS.get(p["lang"], LABELS["en"])[m["source"] in ("Pexels", "Pixabay")] if m and not m["id"].startswith("own") else ""

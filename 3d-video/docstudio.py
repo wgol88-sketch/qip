@@ -254,6 +254,8 @@ class DocMixin:
                     self.build_insert(p, q)
                 finally:
                     self.prefix = ""
+        if p.get("style") == "news":
+            self.fresh(p)
         self.pictures(p)
         if p.get("mostly"):
             self.swap(p)
@@ -686,7 +688,7 @@ class DocMixin:
             self.log(f"⚠️ Не вдалося завантажити {it['id']}: {str(e)[:100]}")
             return False
         s["media"] = {"id": it["id"], "file": f.name, "photo": it["photo"], "duration": it.get("duration") or length, "x": min(1, max(0, x)), "y": min(1, max(0, y)),
-                      "source": it["source"], "author": it["author"], "page": it["page"]}
+                      "source": it["source"], "author": it["author"], "page": it["page"], **({"credit": it["credit"]} if it.get("credit") else {})}
         s.pop("weak", None)
         return True
 
@@ -902,5 +904,5 @@ class DocMixin:
                 for n, k in enumerate(range(q["from"], q["to"] + 1)):
                     out["shots"][k]["still"] = stills[n] if n < len(stills) else None
                 out["shots"][q["from"]]["undo"] = (d / "scene-before.js").exists()
-        out["seo"] = self.view_seo(p)
+        out["fresh"], out["seo"] = p.get("fresh"), self.view_seo(p)
         return out

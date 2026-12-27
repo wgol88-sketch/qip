@@ -2,6 +2,7 @@
 import json
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -85,6 +86,12 @@ elif text.startswith("News desk"):
     if region == "Ukraine" and os.path.exists(os.environ["FAKE_STATE"] + ".limit"): print(json.dumps({"type": "result", "is_error": True, "result": "You have hit your session limit"})); sys.exit(1)
     S = lambda i, hosts, d=day: {"title": f"{region} {i}", "what": "Що", "when": "heute", "facts": [f"{region} fact {i} 5000 (DW)"], "sides": "Kyiv says" if i == 0 else "", "weight": 5, "sources": [{"title": h, "url": f"https://{h}/{region}{i}", "published": str(d)} for h in hosts]}
     out = {"stories": [S(0, ["dw.com", "bbc.co.uk"]), S(1, ["dw.com", "amp.dw.com"]), S(2, ["dw.com", "rt.com"]), S(3, ["dw.com", "bbc.co.uk"], day - datetime.timedelta(days=5)), S(0, ["dw.com", "invented.example"])]}
+elif text.startswith("Match posts with news stories"):
+    count("match posts"); assert "Alt" not in text and "Weitergeleitet" not in text and "Post 0 [" in text
+    out = {"stories": [{"story": 1, "posts": [0, 0, 77]}, {"story": 99, "posts": [0]}]}
+elif text.startswith("The image shows numbered frames of official footage"):
+    ks = [int(k) for k in re.findall(r"^Shot (\d+):", text, re.M)]
+    out = {"picks": [{"shot": ks[0], "frame": 0, "x": .5, "y": .5}, {"shot": ks[0], "frame": 1, "x": .5, "y": .5}, {"shot": 9999, "frame": 2, "x": .5, "y": .5}, {"shot": ks[-1], "frame": 0, "x": .5, "y": .5}]}
 elif text.startswith("Make the running order"):
     out = {"order": [1, 1, 99, 0], "same": []}
 elif text.startswith("Write the news programme"):
@@ -226,6 +233,8 @@ class Media(BaseHTTPRequestHandler):
             else:
                 names = []
             data, kind = json.dumps({"query": {"pages": pages, "allcategories": names}} if n > 2 else {"error": {"code": "cirrussearch-too-busy-error"}}).encode(), "application/json"
+        elif self.path.startswith("/s/"):
+            data, kind = self.telegram(self.path[3:].split("?")[0], base).encode(), "text/html"
         elif self.path.startswith("/advancedsearch.php"):
             data, kind = json.dumps({"response": {"docs": [{"identifier": "old-film", "title": "Scrapping a Ship"}]}}).encode(), "application/json"
         elif self.path.startswith("/metadata/"):
@@ -261,6 +270,18 @@ class Media(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+    @staticmethod
+    def telegram(channel, base):
+        """Свіжий допис із відео й роликом «лише в застосунку», старий і пересланий."""
+        def post(n, text, hours, extra=""):
+            at = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - hours * 3600))
+            player = lambda video: f"""<a class="tgme_widget_message_video_player js" href="https://t.me/{channel}/{n}?single"><i class="tgme_widget_message_video_thumb" style="background-image:url('{base}/f/{n}.jpg')"></i>{video}<time class="message_video_duration js-message_video_duration">1:40</time></a>"""
+            return f"""<div class="tgme_widget_message_wrap js"><div class="tgme_widget_message" data-post="{channel}/{n}">{extra}{player(f'<video src="{base}/x/f.mp4" class="v"></video>')}{player('')}<div class="tgme_widget_message_text js" dir="auto">{text}<br/>mehr</div><time datetime="{at}" class="time">x</time></div></div>"""
+        if channel != "GeneralStaffZSU":
+            return "<html></html>"
+        return post(1, "Alt", 90) + post(2, "Weitergeleitet", 2, '<div class="tgme_widget_message_forwarded_from">x</div>') + post(3, "Frisch", 1)
+
+
 def make_media(folder, ffmpeg):
     Media.root = folder
     subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x480:r=25:d=2", "-c:v", "libvpx", "-b:v", "1M", str(Path(folder) / "v.webm")], check=True)
@@ -268,7 +289,7 @@ def make_media(folder, ffmpeg):
     s = ThreadingHTTPServer(("127.0.0.1", 0), Media)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     root = f"http://127.0.0.1:{s.server_address[1]}"
-    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_ARCHIVE_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root}
+    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_ARCHIVE_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root, "VIDEO3D_TELEGRAM_ROOT": root}
 
 
 def make_claude(folder):

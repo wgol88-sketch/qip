@@ -264,6 +264,22 @@ class News(App):
         self.assertEqual(j["error"], "", j["log"])
         p = json.loads((self.tmp / "video" / "projects" / pid / "project.json").read_text())
         self.assertEqual((p["style"], p["video"], p["inserts"]), ("news", "video.mp4", []))
+        # свіже відео з Telegram: лише сьогоднішнє, не переслане, з підписом джерела; решта посиланнями
+        self.assertEqual((p["fresh"]["used"], [x["page"] for x in p["fresh"]["links"]]), (1, ["https://t.me/GeneralStaffZSU/3"]), j["log"])
+        m = next(s["media"] for s in p["shots"] if (s.get("media") or {}).get("source") == "Telegram")
+        self.assertTrue(m["credit"].startswith("General Staff of Ukraine, "))
+        self.assertIn("General Staff of Ukraine (CC BY 4.0)", (self.tmp / "video" / "projects" / pid / "description.txt").read_text())
+
+    def test_channels(self):
+        self.addCleanup(lambda: (self.tmp / "video" / "channels.json").unlink(missing_ok=True))
+        on = lambda r: [c["id"] for c in r["channels"] if c["on"]]
+        self.assertEqual(on(self.call("/api/channels")), ["GeneralStaffZSU", "UA_National_Police", "ministry_of_defense_ua"], "без письмового дозволу канал вимкнений")
+        for bad in ({"add": "https://t.me/mein_kanal"}, {"add": "https://example.com/x", "allowed": True}):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.call("/api/channels", bad)
+        self.assertIn("mein_kanal", on(self.call("/api/channels", {"add": "https://t.me/s/mein_kanal", "allowed": True})))
+        self.assertEqual(on(self.call("/api/channels", {"on": ["dsns_telegram", "mein_kanal"]})), ["dsns_telegram", "mein_kanal"])
+        self.assertEqual(on(self.call("/api/channels", {"remove": ["mein_kanal"]})), ["dsns_telegram"])
 
 
 class Documentary(App):
