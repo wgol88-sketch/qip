@@ -238,6 +238,24 @@ class Topics(App):
 class News(App):
     PORT = 8763
 
+    def test_rhythm(self):
+        """Новини різної довжини, паузи різні, вертикальне відео впізнається."""
+        import news, render
+        from docstudio import DocMixin
+        from studio import ffmpeg_exe
+        r = news.rhythm(8, 800)
+        self.assertEqual(max(r), r[0])
+        self.assertLess(min(r), r[0] / 2)
+        self.assertAlmostEqual(sum(r), 800, delta=8)
+        say = lambda text: [{"w": w} for w in text.split()]
+        p = {"style": "news"}
+        self.assertLess(DocMixin.breath(p, say("Verletzt wurde niemand.")), DocMixin.breath(p, say("Was kommt jetzt?")))
+        self.assertEqual(DocMixin.breath({"style": "doc"}, say("Was kommt jetzt?")), .24)
+        for size, tall in (("90x160", True), ("160x90", False)):
+            f = self.tmp / f"{size}.mp4"
+            subprocess.run([ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", f"color=red:s={size}:d=0.2", str(f)], check=True)
+            self.assertEqual(render.upright(ffmpeg_exe(), f), tall)
+
     def test_news(self):
         """Лишаються свіжі новини з двох різних сайтів; після ліміту готові країни не шукаються вдруге."""
         with self.assertRaises(urllib.error.HTTPError):

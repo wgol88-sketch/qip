@@ -235,6 +235,7 @@ class DocMixin:
         if p["style"] == "news":
             p["clips"] = footage.clean(body.get("clips"))
             num = lambda v: float(v) if isinstance(v, (int, float)) else 0
+            p["brand"] = re.sub(r"\s+", " ", str(body.get("brand") or "")).strip()[:24]
             p["wipe"] = body.get("wipe") if body.get("wipe") in WIPES else ""
             for c, x in zip([c for c in chapters if c["title"]], body.get("wheres") or []):
                 if isinstance(x, dict) and -180 <= num(x.get("lon")) <= 180 and -80 <= num(x.get("lat")) <= 80:
@@ -300,7 +301,7 @@ class DocMixin:
             for r in res:
                 audio, _ = read_wav(part / r["file"])
                 peak = float(np.abs(audio).max()) if len(audio) else 0
-                chunks += [audio * (0.85 / peak) if peak else audio, np.zeros(int(.24 * RATE), np.float32)]
+                chunks += [audio * (0.85 / peak) if peak else audio, np.zeros(int(self.breath(p, r["words"]) * RATE), np.float32)]
                 c_words += [{**w, "s": round(w["s"] + t, 3), "e": round(w["e"] + t, 3)} for w in r["words"]]
                 t += (len(chunks[-2]) + len(chunks[-1])) / RATE
             write_wav(d / f"voice-{i:02}.wav", np.concatenate(chunks))
@@ -341,6 +342,14 @@ class DocMixin:
         self.save(p)
         for i in range(len(p["chapters"])):
             (d / f"voice-{i:02}.wav").unlink(missing_ok=True)
+
+    @staticmethod
+    def breath(p, words):
+        """Пауза після речення. У новинах вона різна: рівні паузи звучать як машина."""
+        if p.get("style") != "news" or not words:
+            return .24
+        last = words[-1]["w"].rstrip("\"»“”)")
+        return .46 if last.endswith("?") else .36 if len(words) > 15 else .16 if len(words) < 6 else .25
 
     # --- план кадрів
     def plan_doc(self, p):
@@ -749,7 +758,7 @@ class DocMixin:
 
     # --- монтаж
     def montage(self, p):
-        from studio import BASE_DIR, FPS, SIZES, caption_groups, ffmpeg, ffmpeg_exe, news_captions, news_captions
+        from studio import BASE_DIR, FPS, SIZES, caption_groups, ffmpeg, ffmpeg_exe, news_captions
         d, (w, h), inside = self.dir(p["id"]), SIZES[p["aspect"]], self.inserted(p)
         segs = d / "segs"
         segs.mkdir(exist_ok=True)
@@ -802,6 +811,10 @@ class DocMixin:
                 spec["next"] = bool(g and k + 1 not in inside and same_graphic(g, after.get("graphic")))
                 if p.get("wipe") in WIPES and k + 1 < len(shots) and k + 1 not in inside and first.get(after["ch"]) == k + 1 and p["chapters"][after["ch"]]["title"] and len(titles) > 1:
                     spec["leave"] = True
+                if p.get("style") == "news":
+                    spec["news"] = True
+                    if p.get("brand"):
+                        spec["brand"] = p["brand"]
                 if p.get("style") == "news" and p["captions"]:
                     spec["subs"] = True
                 if opens and not lower:  # на першому кадрі відео напис заважав би гачку

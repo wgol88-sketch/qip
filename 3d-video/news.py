@@ -68,6 +68,7 @@ Return the 4-6 events that matter most, the most important first.
 - Each event needs at least two independent outlets: different newsrooms, not two copies of one agency report when that can be seen. Prefer news agencies, public broadcasters, quality newspapers and official bodies for their own statements.
 - A claim by a government, an army or a party is a claim: name who says it. Say when it could not be verified. Give numbers of casualties only with their source.
 - Nothing from memory, no rumours, no forecasts. If the results do not show that an event is from the last 24 hours, leave it out. Fewer events are better than doubtful ones.
+- Among the `facts` keep one or two short direct quotations when a result shows the exact words: original wording in quotation marks, its language, the speaker with office, the outlet. Never build a quotation from a paraphrase.
 - In `sources` list only pages from your search results.""", obj(stories=list_(STORY)), search=True, timeout=600)
     stories = [keep({**s, "sources": brain.real_sources(s["sources"], seen)}, now) for s in out["stories"]]
     return [{**s, "region": region} for s in stories if s]
@@ -115,7 +116,7 @@ def arrange(brain, stories, count):
     out = brain.ask("You are the editor-in-chief of a daily world news programme for viewers in Germany.", f"""Make the running order from these events:
 {listing}
 
-`order`: all numbers, best first, in the order the programme should tell them; leave out a number only when it is the same event as another one that stays.
+`order`: all numbers. The first {count} make the programme, so the {count} most important ones stand there, in an order that keeps a viewer watching: the strongest event first, another strong one in the middle, no more than two stories of the same place or kind in a row, heavy and lighter ones alternating, and as number {count} a calm or hopeful one when the list has it. Then the rest, best first; leave out a number only when it is the same event as another one that stays.
 `same`: for every number left out, which number tells the same event.
 The first {count} will be used unless the author changes it, so among them must be the most important events and as many of the regions as deserve it. Neighbouring stories should follow naturally. End with something lighter if there is one.""",
                     obj(order=list_(dict(type="integer")), same=list_(obj(out=dict(type="integer"), kept=dict(type="integer")))))
@@ -128,30 +129,44 @@ The first {count} will be used unless the author changes it, so among them must 
     return [stories[i] for i in order + lost]
 
 
+def rhythm(n, words):
+    """Скільки слів кожній новині: перша найдовша, далі довгі й короткі чергуються. Однакові новини втомлюють."""
+    share = [1.7 if not i else .65 if i % 3 == 2 and i < n - 1 else 1.15 if i % 3 == 1 else 1 for i in range(n)]
+    return [max(35, round(words * x / sum(share))) for x in share]
+
+
 def write(brain, stories, lang, language, seconds, date, stage, log):
     """Випуск: короткий вступ, історії по черзі, кінець. Кожна звіряється лише зі своїми фактами."""
     n, words = len(stories), round(seconds * pace(lang))
-    each = round((words - 60) / n)
+    each = rhythm(n, words - 70)
+    teasers = {round(n / 3) - 1: 1, round(n * 2 / 3) - 1: 1} if n >= 6 else {}  # де глядачеві кажуть, що буде далі
+    contents = "\n".join(f"{i + 1}. {x['title']}" for i, x in enumerate(stories))
     notes = ["\n".join(["- " + f for f in s["facts"]] + [f"- When: {s['when']}"] + ([f"- Disputed or attributed: {s['sides']}"] if s["sides"] else []) + press_notes(s.get("press")) + proof.note(s) + footage.note(s)) for s in stories]
     writer = f"You write spoken news in {language} for a calm, precise daily world news programme. Spoken words only: no headings, brackets, links or markup."
     stage("Пишу випуск")
     def compose(at):
         part = list(range(at, min(at + BATCH, n)))
-        listing = "\n\n".join(f"Story {i + 1} ({REGIONS[stories[i]['region']][1]}):\n{notes[i]}" for i in part)
+        listing = "\n\n".join(f"Story {i + 1} ({REGIONS[stories[i]['region']][1]}), about {each[i]} words{', ends with a teaser' if i in teasers else ''}:\n{notes[i]}" for i in part)
         rest = "" if n <= BATCH else f"\nThis is part {at // BATCH + 1} of a programme with {n} stories: write only the stories {part[0] + 1} to {part[-1] + 1}." + (" `intro`, `titles`, `description` and `end` are for the whole programme; its most important stories are in this part." if not at else " `intro`, `end`, `titles`, `description` and `plot` are already written: leave them empty.")
-        got = brain.ask(writer, f"""Write the news programme of {date}: about {60 + each * len(part)} words in {language}.{rest}
+        got = brain.ask(writer, f"""Write the news programme of {date}: about {(70 if not at else 0) + sum(each[i] for i in part)} words in {language}.{rest}
 {listing}
 
-- `intro`: 30-50 words. No greeting and no channel name: the two or three most important things of the day in plain sentences, with the date.
-- `stories`: all {len(part)}, in this order, about {each} words each, the more important ones longer. `title`: 2-5 words in {language}. `text`: first what happened, where and when; then the detail that makes it clear; then why it matters or what comes next according to the sources.
-- Your own wording: never copy sentences from the outlets. A quotation only when the notes contain the exact words, with the speaker.
-- Every claim of a government, an army or a party keeps its owner in the sentence ("nach Angaben aus Kyjiw", "Moskau erklärt"). What is not confirmed is said to be not confirmed. No opinion, no mockery, no drama, no guesses about motives. Neutral words for all sides.
+The whole programme in order (only for teasers and links, no facts to add from here):
+{contents}
+
+- `intro`: 45-65 words, the first ten seconds decide whether people stay. Sentence 1: the strongest concrete fact of the day, at most 12 words, no date, no greeting, no channel name. Then two or three short glimpses of other stories of the programme, each a true detail or an honest open question a viewer would ask himself and the programme really answers, in natural spoken words, one of them from the second half. The date comes in passing, not first.
+- `stories`: all {len(part)}, in this order, each close to its own number of words: the lengths differ on purpose, a short one is two to four sentences. `title`: 2-5 words in {language}, concrete, with a verb or a number where possible.
+- `text`: sentence 1 is the event itself in at most 12 words, understandable without the title; never open with a date, an office, a source or a subordinate clause. Then the one detail a viewer will remember: a number with a comparison, a place, an object, an act of a person. Then what it means for people there or for Europe, or what happens next. Finish on a fact or a date to watch, never on a summary.
+- Vary the openings: neighbouring stories never begin with the same construction ("In X ..."). Mix sentence lengths, most of them under 14 words. A name with a title only when the viewer needs it, at most two names per story; otherwise "der Bürgermeister", "die Ermittler".
+- A story marked "ends with a teaser" closes with one short sentence that points to a later story in the list and says truthfully what is coming, without inventing a mystery.
+- Your own wording: never copy sentences from the outlets. A quotation only when the notes contain the exact words, with the speaker; where they do, use one of up to 15 words in the longer stories, translated faithfully, in a sentence of its own with the speaker's name, so that it can stand on screen beside the portrait.
+- Every claim of a government, an army or a party keeps its owner in the sentence ("nach Angaben aus Kyjiw", "Moskau erklärt"). One owner per claim is enough, not one in every sentence, and it stands after the fact when the language allows. What is not confirmed is said to be so once per story, in changing words and tied to the exact point; never a stock sentence that returns in every story. No opinion, no mockery, no drama, no guesses about motives. Neutral words for all sides.
 - Where a story has a status "contradict" or "only one side", give each version one sentence with its owner, say what the evidence shows, and leave open who is responsible. Never decide it by how many countries or outlets say so, and never name a culprit the notes do not prove.
 - Deaths and injuries are said plainly and once, with the number and its source: the ordinary words of a news desk ("getötet", "ums Leben gekommen", "killed"). No euphemisms or altered spellings, no description of wounds, bodies or suffering, nothing that uses the dead for suspense.
 - `place`, `lon`, `lat`: where the story happens, for a map between the stories: town and country, or only the country, in {language}, up to 28 characters, with its true coordinates in degrees (west and south negative).
-- Short sentences for the ear. Lead from one story to the next with half a sentence at most. Say numbers as a presenter would read them.
+- Short sentences for the ear. No bridge to the next story: a title card separates them. Round numbers where the exact one adds nothing. The text also stands on screen as subtitles, so numbers above twelve are written in digits ("3.000 Häuser", "19 Uhr 24"), never as long words.
 - `end`: one or two sentences, about 15 words, that close the programme without asking for a subscription.
-- `titles`: 3 honest video titles in {language}, up to 70 characters, naming the two strongest events; no shouting; when people died, name the event calmly and never lead with the dead as a lure. `description`: 3 sentences in {language}. `plot`: 2 sentences in Ukrainian about how the programme is built.
+- `titles`: 3 honest video titles in {language}, up to 70 characters, the strongest event first and concrete (who did what, where), a second one after a slash or dash when it fits; one may be an honest question the programme answers; no capital-letter shouting, no "vom" plus date, nothing the programme does not show; when people died, name the event calmly and never lead with the dead as a lure. `description`: 3 sentences in {language}. `plot`: 2 sentences in Ukrainian about how the programme is built.
 Only facts from the notes.""",
                     obj(intro=text_(), stories=list_(obj(title=text_(), text=text_(), place=text_(), lon=dict(type="number"), lat=dict(type="number"))), end=text_(), titles=list_(text_()), description=text_(), plot=text_()))
         if len(got["stories"]) != len(part):

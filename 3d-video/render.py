@@ -6,6 +6,7 @@ python render.py cover  <папка>                       -> cover-N.jpg за �
 python render.py doc    <папка> <воркер> <воркерів>    -> segs/*.mp4 за списком doc.json
 У папці мають бути scene.js і timeline.json.
 """
+import re
 import base64
 import http.server
 import io
@@ -164,6 +165,16 @@ def frames(folder, worker, workers):
     stage.close()
 
 
+def upright(ffmpeg, src):
+    """Чи відео зняте вертикально, як телефоном."""
+    said = subprocess.run([ffmpeg, "-hide_banner", "-i", str(src)], capture_output=True, text=True, errors="replace").stderr
+    size = re.search(r"Video:.*?[ ,](\d{2,5})x(\d{2,5})", said)
+    if not size:
+        return False
+    w, h = int(size[1]), int(size[2])
+    return w > h if re.search(r"rotation of -?(90|270)", said) else h > w
+
+
 def doc(folder, worker, workers):
     """Кожен кадр документального відео стає окремим відрізком, тому заміна одного фото не перероблює все."""
     folder = Path(folder)
@@ -182,8 +193,11 @@ def doc(folder, worker, workers):
                 slow = min(1.6, max(1, need / length)) if length else 1
                 at = max(0, min((length - need) * .3, 8)) if length > need else 0
                 look = f"setpts={slow:.3f}*PTS,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={FPS},setsar=1,format=yuv420p"
+                if w > h and upright(job["ffmpeg"], src):  # вертикальний ролик показуємо цілком, а не вирізаною смужкою
+                    look = (f"setpts={slow:.3f}*PTS,split[a][b];[a]scale={w // 8}:{h // 8}:force_original_aspect_ratio=increase,crop={w // 8}:{h // 8},boxblur=6:2,eq=brightness=-0.12,scale={w}:{h}[bg];"
+                            f"[b]scale=-2:{h}:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:0,fps={FPS},setsar=1,format=yuv420p")
                 source = ["-stream_loop", 3, "-ss", f"{at:.2f}", "-i", src]
-                if not (s.get("graphic") or s.get("tag") or s.get("chapter") or s.get("captions") or s.get("fade") or s.get("leave") or s.get("lower")):
+                if not (s.get("graphic") or s.get("tag") or s.get("chapter") or s.get("captions") or s.get("fade") or s.get("leave") or s.get("brand") or s.get("lower")):
                     run(*source, "-vf", look, "-frames:v", n, *ENCODE, part)
                     os.replace(part, final)
                     continue

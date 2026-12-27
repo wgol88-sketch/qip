@@ -23,14 +23,22 @@ window.load = async s => {
 // портрет на темному тлі, поруч ім'я та роль
 function portrait(p, t) {
   const q = S.graphic, bw = (tall ? .8 : .36) * W, bh = (tall ? .46 : .78) * H, f = Math.max(bw / pic.width, bh / pic.height) * (1 + .05 * p), x = tall ? W * .1 : W * .09, y = tall ? H * .1 : H * .11, w = pic.width * f, h = pic.height * f, k = ez(t / .6);
-  const b = g.createRadialGradient(x + bw / 2, H / 2, 0, x + bw / 2, H / 2, W * .7); b.addColorStop(0, '#4a3420'); b.addColorStop(1, '#14161b'); g.fillStyle = b; g.fillRect(0, 0, W, H);
+  const b = g.createRadialGradient(x + bw / 2, H / 2, 0, x + bw / 2, H / 2, W * .7); b.addColorStop(0, S.news ? '#1b3768' : '#4a3420'); b.addColorStop(1, S.news ? '#070f20' : '#14161b'); g.fillStyle = b; g.fillRect(0, 0, W, H);
   g.save(); g.globalAlpha = k; g.translate((1 - k) * -50 * U, 0); g.beginPath(); g.rect(x, y, bw, bh); g.clip(); g.drawImage(pic, x + cl(bw / 2 - (S.x ?? .5) * w, bw - w, 0), y + cl(bh * .42 - (S.y ?? .3) * h, bh - h, 0), w, h); g.restore();
   const X = tall ? x : x + bw + 80 * U, max = W - X - 80 * U, e = ez((t - .3) / .6), role = q.items[0]?.text || ''; g.save(); g.globalAlpha = e; g.translate((1 - e) * 40 * U, 0);
   const [L, s] = wrap(q.title, 92 * U, max, 3), Y = tall ? y + bh + 150 * U : H / 2 - (L.length - 1) * s * .55; if (role) { g.fillStyle = '#d9dee8'; g.letterSpacing = `${3 * U}px`; fit(role.toUpperCase(), 30 * U, max); g.fillText(role.toUpperCase(), X, Y - s * .95); g.letterSpacing = '0px'; }
   g.fillStyle = GOLD; font(s); L.forEach((l, i) => g.fillText(l, X, Y + i * s * 1.1)); g.restore();
 }
+// новини: портрет того, хто сказав, і його слова поруч
+function quoted(p, t) {
+  const q = S.graphic, name = q.items[0]?.text || '', bw = (tall ? .8 : .33) * W, bh = (tall ? .4 : .66) * H, f = Math.max(bw / pic.width, bh / pic.height) * (1 + .05 * p), x = W * (tall ? .1 : .07), y = H * .12, w = pic.width * f, h = pic.height * f, k = ez(t / .5);
+  const b = g.createLinearGradient(0, 0, W, H); b.addColorStop(0, '#12295a'); b.addColorStop(1, '#070f20'); g.fillStyle = b; g.fillRect(0, 0, W, H); g.save(); g.globalAlpha = k; g.translate((1 - k) * -50 * U, 0); g.fillStyle = RED; g.fillRect(x - 10 * U, y, 10 * U, bh); g.beginPath(); g.rect(x, y, bw, bh); g.clip(); g.drawImage(pic, x + cl(bw / 2 - (S.x ?? .5) * w, bw - w, 0), y + cl(bh * .42 - (S.y ?? .3) * h, bh - h, 0), w, h); g.restore();
+  const X = tall ? x : x + bw + 80 * U, max = W - X - 90 * U, e = ez((t - .25) / .5), text = q.title.replace(/^[«"“„]|[»"”“]$/g, ''), [L, s] = wrap(text, 66 * U, max, tall ? 6 : 5), Y = tall ? y + bh + 190 * U : y + 190 * U; g.save(); g.globalAlpha = e; g.translate((1 - e) * 40 * U, 0);
+  g.fillStyle = RED; font(150 * U); g.fillText('“', X - 6 * U, Y - s * .55); g.fillStyle = '#fff'; font(s); L.forEach((l, i) => g.fillText(l, X, Y + i * s * 1.2)); g.fillStyle = GOLD; fit(name, 36 * U, max); g.fillText(name, X, Y + L.length * s * 1.2 + 24 * U); g.restore();
+}
 function photo(p, t) {
   if (S.map) { chart.draw(g, t, pic); return; }
+  if (S.news && S.graphic?.type === 'quote' && pic && !S.video) { quoted(p, t); return; }
   if (S.graphic?.type === 'person' && pic && !S.video) { portrait(p, t); return; }
   if (!pic) { const q = g.createRadialGradient(W / 2, H * .4, 0, W / 2, H / 2, Math.hypot(W, H) / 2); q.addColorStop(0, '#2b3547'); q.addColorStop(1, '#0c1119'); g.fillStyle = q; g.fillRect(0, 0, W, H); return; }
   if (S.video) { g.drawImage(pic, 0, 0, W, H); return; }
@@ -77,7 +85,7 @@ const DRAW = {
     const n = Math.min(5, q.items.length), w = (tall ? 900 : 720) * U, h = (120 + n * 74) * U; card(w, h, k); heading(q.title, 44 * U, 62 * U, w - 90 * U);
     q.items.slice(0, n).forEach((it, i) => { const e = q.active >= 0 ? (i < q.active || (i === q.active && S.prev?.active === i) ? 1 : i === q.active ? ez((t - .15) / .4) : 0) : ez((t - .3 - i * .25) / .4), y = (128 + i * 74) * U; if (!e) return; g.globalAlpha = k * e * (q.active < 0 || i === q.active ? 1 : .55); g.fillStyle = RED; g.fillRect(46 * U, y - 22 * U, 16 * U, 16 * U); g.fillStyle = INK; const s = [it.text, it.sub].filter(Boolean).join(': '); fit(s, 36 * U, w - 140 * U); g.fillText(s, 86 * U + (1 - e) * 20 * U, y); });
   },
-  quote(q, k) { g.globalAlpha = .72 * k; g.fillStyle = '#080b11'; g.fillRect(0, 0, W, H); g.globalAlpha = k; g.textAlign = 'center'; const [L, s] = wrap(q.title.replace(/^[«"“]|[»"”]$/g, ''), 76 * U, W * .78, 4), y = H * .47 - (L.length - 1) * s * .6; g.fillStyle = RED; font(170 * U); g.fillText('“', W / 2, y - s * .75); g.fillStyle = '#fff'; font(s); L.forEach((l, i) => g.fillText(l, W / 2, y + i * s * 1.2)); if (q.items[0]?.text) { g.fillStyle = GOLD; fit(q.items[0].text, 34 * U, W * .7); g.fillText(q.items[0].text, W / 2, y + L.length * s * 1.2 + 26 * U); } },
+  quote(q, k) { if (S.news && pic && !S.video) return; g.globalAlpha = .72 * k; g.fillStyle = '#080b11'; g.fillRect(0, 0, W, H); g.globalAlpha = k; g.textAlign = 'center'; const [L, s] = wrap(q.title.replace(/^[«"“]|[»"”]$/g, ''), 76 * U, W * .78, 4), y = H * .47 - (L.length - 1) * s * .6; g.fillStyle = RED; font(170 * U); g.fillText('“', W / 2, y - s * .75); g.fillStyle = '#fff'; font(s); L.forEach((l, i) => g.fillText(l, W / 2, y + i * s * 1.2)); if (q.items[0]?.text) { g.fillStyle = GOLD; fit(q.items[0].text, 34 * U, W * .7); g.fillText(q.items[0].text, W / 2, y + L.length * s * 1.2 + 26 * U); } },
 };
 function chapter(c, t, d) {
   const until = Math.min(d, 3.4), k = ez(t / .5) * (1 - io((t - until + .45) / .45)); if (k <= 0) return; g.save(); g.globalAlpha = .6 * k; g.fillStyle = '#080b11'; g.fillRect(0, 0, W, H); g.globalAlpha = k; const x = 120 * U, y = H * .52, [L, s] = wrap(c.title, 124 * U, W - 2 * x, 3);
@@ -100,6 +108,7 @@ window.frame = async (n, src) => {
   if (S.chapter) chapter(S.chapter, t, d);
   if (S.lower) wipe.lower(g, S.lower, t, d, W, H, U, S.captions?.length, { wrap, font, fit });
   if (S.tag) { g.save(); g.globalAlpha = 1; g.textAlign = 'right'; font(24 * U, true); const w = g.measureText(S.tag).width; g.fillStyle = 'rgba(8,11,17,.62)'; g.fillRect(W - w - 74 * U, 38 * U, w + 36 * U, 46 * U); g.fillStyle = '#fff'; g.fillText(S.tag, W - 56 * U, 69 * U); g.restore(); }
+  if (S.brand) { g.save(); g.globalAlpha = .95; font(30 * U); const w = g.measureText(S.brand).width; g.fillStyle = RED; g.fillRect(44 * U, 38 * U, 10 * U, 50 * U); g.fillStyle = 'rgba(8,18,40,.8)'; g.fillRect(54 * U, 38 * U, w + 34 * U, 50 * U); g.fillStyle = '#fff'; g.fillText(S.brand, 71 * U, 74 * U); g.restore(); }
   captions(t); if (S.leave) wipe.close(g, t - d, W, H); if (S.lower) wipe.open(g, t, W, H); if (S.fade) { const f = io((t - d + .8) / .7); if (f > 0) { g.globalAlpha = f; g.fillStyle = '#05080f'; g.fillRect(0, 0, W, H); } }
   return out.toDataURL('image/jpeg', .93);
 };
