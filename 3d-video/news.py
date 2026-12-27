@@ -64,7 +64,7 @@ Return the 4-6 events that matter most, the most important first.
 - Each event needs at least two independent outlets: different newsrooms, not two copies of one agency report when that can be seen. Prefer news agencies, public broadcasters, quality newspapers and official bodies for their own statements.
 - A claim by a government, an army or a party is a claim: name who says it. Say when it could not be verified. Give numbers of casualties only with their source.
 - Nothing from memory, no rumours, no forecasts. If the results do not show that an event is from the last 24 hours, leave it out. Fewer events are better than doubtful ones.
-- In `sources` list only pages from your search results.""", obj(stories=list_(STORY)), search=True)
+- In `sources` list only pages from your search results.""", obj(stories=list_(STORY)), search=True, timeout=600)
     stories = [keep({**s, "sources": brain.real_sources(s["sources"], seen)}, now) for s in out["stories"]]
     return [{**s, "region": region} for s in stories if s]
 
@@ -84,7 +84,7 @@ Search how newsrooms in different countries report this very event, in their own
 - `origin` matters most: many outlets repeat one agency or one official. Ten sites that relay the same statement are one origin.
 - The number of outlets or countries that repeat a claim proves nothing. Who is responsible follows only from evidence, or from an admission. Without it the question belongs in `disputed`, with every version and its original source, however many outlets repeat one of them.
 - `evidence`: only what really exists on a page from your results. Say what it does not prove. A video that nobody has verified is not evidence; leave it out. An empty list is a normal answer.
-- Nothing from memory.""", PRESS, search=True)
+- Nothing from memory.""", PRESS, search=True, timeout=600)
     out["views"] = [v for v in brain.real_sources([{**v, "title": v["outlet"]} for v in out["views"]], seen) if site(v["url"]) not in BLOCKED]
     out["evidence"] = [e for e in brain.real_sources(out["evidence"], seen) if site(e["url"]) not in BLOCKED]
     origins = {re.sub(r"\W+", " ", v["origin"]).strip().lower() if "own reporting" not in v["origin"].lower() else "own " + site(v["url"]) for v in out["views"] if not v["state"]}

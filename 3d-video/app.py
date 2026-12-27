@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/claude":
                 return self._json(claude_status())
             if path == "/api/status":
-                return self._json(studio.job)
+                return self._json({**studio.job, "idle": round(time.time() - studio.job.get("moved", time.time()))})
             if path == "/api/script":
                 return self._json({"script": studio.last_script()})
             if path == "/api/channels":

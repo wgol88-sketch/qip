@@ -626,6 +626,18 @@ class Kit(unittest.TestCase):
             media.urllib.request.urlopen = old
             media.set_contact("")
 
+    def test_silent_site(self):
+        """Сайт прийняв з'єднання й замовк: ffmpeg зупиняється за часом або кнопкою, а не чекає вічно."""
+        import socket
+        import studio
+        with socket.create_server(("127.0.0.1", 0)) as quiet:
+            url = f"http://127.0.0.1:{quiet.getsockname()[1]}/f.mp4"
+            for limit in ({"timeout": 1}, {"stopped": lambda: True}):
+                start = time.time()
+                with self.assertRaises(studio.VideoError):
+                    studio.ffmpeg("-i", url, "-frames:v", 1, "-f", "null", "-", **limit)
+                self.assertLess(time.time() - start, 5)
+
     def test_slow_source(self):
         """Одне джерело, що гальмує, не зупиняє пошук: його пропускаємо, решта працює."""
         import media

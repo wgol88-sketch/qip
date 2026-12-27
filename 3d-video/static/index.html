@@ -402,7 +402,7 @@ async function poll() {
   while (true) {
     let j; try { j = await api("status"); } catch { await new Promise(r => setTimeout(r, 1500)); continue; }
     const count = j.total ? ` ${/^(Рендерю|Монтую)/.test(j.stage) ? Math.round(j.done / j.total * 100) + "%" : Math.min(j.done + 1, j.total) + "/" + j.total}` : "", text = j.stage + count;
-    $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; $("stage").textContent = j.running ? text : "Не вдалося завершити"; $("jobErr").textContent = j.error;
+    $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; const quiet = j.running && j.idle > 120 ? Math.floor(j.idle / 60) : 0; $("stage").textContent = j.running ? text + (quiet ? ` · без змін ${quiet} хв` : "") : "Не вдалося завершити"; $("jobErr").textContent = j.error || (quiet >= 15 ? "Довго немає змін. Натисніть «Зупинити», відкрийте проєкт і натисніть «Продовжити»: зроблене збережено." : "");
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = $("yMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mTry").classList.contains("on")) lockTry(j.running);

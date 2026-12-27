@@ -95,11 +95,21 @@ def ffmpeg_exe():
         return exe
 
 
-def ffmpeg(*args):
-    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise VideoError("ffmpeg: " + r.stderr.strip()[-600:])
+def ffmpeg(*args, timeout=3600, stopped=lambda: False):
+    """Завислий ffmpeg (наприклад, сайт замовк посеред файлу) зупиняється за timeout секунд або кнопкою «Зупинити»."""
+    p, end = subprocess.Popen([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace"), time.time() + timeout
+    while True:
+        try:
+            _, err = p.communicate(timeout=.5)
+            break
+        except subprocess.TimeoutExpired:
+            if stopped() or time.time() > end:
+                p.kill()
+                p.communicate()
+                raise VideoError("Зупинено." if stopped() else "ffmpeg не відповів вчасно.")
+    if p.returncode:
+        raise VideoError("ffmpeg: " + err.strip()[-600:])
 
 
 def caption_groups(words, most=4, chars=20):
@@ -192,18 +202,22 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin):
     # --- фонові завдання
     def log(self, text):
         self.job["log"] = (self.job["log"] + [time.strftime("%H:%M:%S ") + text])[-200:]
+        self.job["moved"] = time.time()
 
     def stage(self, text, done=0, total=0):
         if self.cancelled.is_set():
             raise VideoError("Зупинено.")
-        self.job.update(stage=self.prefix + text if text else text, done=done, total=total)
+        now = {"stage": self.prefix + text if text else text, "done": done, "total": total}
+        if any(self.job.get(k) != v for k, v in now.items()):  # повтор того самого не є рухом
+            now["moved"] = time.time()
+        self.job.update(now)
 
     def start(self, project, fn, *args):
         with self.lock:
             if self.job["running"]:
                 raise VideoError("Зачекайте: ще виконується попереднє завдання.")
             self.cancelled.clear()
-            self.job = {"running": True, "project": project, "stage": "Починаю…", "done": 0, "total": 0,
+            self.job = {"running": True, "project": project, "stage": "Починаю…", "done": 0, "total": 0, "moved": time.time(),
                         "log": [], "error": "", "result": None}
 
         def run():

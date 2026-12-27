@@ -20,7 +20,8 @@ from tts_worker import RATE, read_wav, write_wav
 
 KEYS = ("pexels_key", "pixabay_key", "by_sa", "contact")
 CHAPTER_PAUSE = 0.8
-ROWS, COLS = 6, 6  # кадрів і кандидатів на одному аркуші для вибору
+ROWS, COLS = 6, 6
+STALL = float(os.environ.get("VIDEO3D_STALL", 120))  # довше уривок із сайту не чекаємо  # кадрів і кандидатів на одному аркуші для вибору
 
 
 def split_shots(sentence, most=13, least=4):
@@ -692,7 +693,7 @@ class DocMixin:
                         url, at = official.part(url, at, it["duration"], f.parent, lambda u, h=None: media.http(u, h, 60, self.cancelled.is_set, 75))
                         piece = url
                     try:
-                        ffmpeg("-ss", at, "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp)
+                        ffmpeg("-ss", at, "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp, timeout=STALL, stopped=self.cancelled.is_set)
                     finally:
                         piece and piece.unlink(missing_ok=True)
                 else:
