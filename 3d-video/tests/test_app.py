@@ -279,11 +279,16 @@ class News(App):
         self.assertEqual(j["error"], "", j["log"])
         s = j["result"]
         self.assertEqual((s["script"].count("# Thema"), s["format"], len(s["sources"])), (2, "news", 7))
-        pid = self.call("/api/create", {**s, "text": s["script"], "title": "N1", "voice": "preset:Ryan", "visuals": "", "insert3d": ""})["id"]
+        pid = self.call("/api/create", {**s, "text": s["script"], "title": "N1", "voice": "preset:Ryan", "visuals": "", "insert3d": "", "wipe": "map", "captions": True})["id"]
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
         p = json.loads((self.tmp / "video" / "projects" / pid / "project.json").read_text())
         self.assertEqual((p["style"], p["video"], p["inserts"]), ("news", "video.mp4", []))
+        # перед кожною новиною заставка: окремий відрізок, поки диктор мовчить
+        c = [c for c in p["chapters"] if c["title"]]
+        self.assertEqual((p["wipe"], [x["where"]["place"] for x in c]), ("map", ["Kyjiw, Ukraine"] * 2))
+        self.assertTrue(all(x["words"][0]["s"] - x["start"] > 2.8 for x in c))
+        self.assertEqual(len(list((self.tmp / "video" / "projects" / pid / "segs").glob("*.mp4"))), len(p["shots"]) + 2)
         # свіже відео з Telegram: лише сьогоднішнє, не переслане, з підписом джерела; решта посиланнями
         self.assertEqual((p["fresh"]["used"], [x["page"] for x in p["fresh"]["links"]]), (3, ["https://t.me/DSNS_Test/7", "https://t.me/GeneralStaffZSU/3"]), j["log"])
         m = next(s["media"] for s in p["shots"] if (s.get("media") or {}).get("id", "").startswith("tg-GeneralStaffZSU"))
@@ -291,9 +296,9 @@ class News(App):
         self.assertIn("General Staff of Ukraine (CC BY 4.0)", (self.tmp / "video" / "projects" / pid / "description.txt").read_text())
 
         own = [s for s in p["shots"] if (s.get("media") or {}).get("page", "").startswith("https://t.me/DSNS_Test/7")]
-        self.assertTrue(len(own) > 1 and sum(s["length"] for s in own) <= 10 and own[0]["media"]["credit"].startswith("DSNS Test, ") and "CC BY" not in own[0]["media"]["author"], j["log"])
+        self.assertTrue(len(own) > 1 and sum(s["length"] - s.get("hidden", 0) for s in own) <= 10 and own[0]["media"]["credit"].startswith("DSNS Test, ") and "CC BY" not in own[0]["media"]["author"], j["log"])
         shown = [s for s in p["shots"] if (s.get("media") or {}).get("source") == "Відео-доказ"]  # на екрані до 10 с і лише у своїй новині
-        self.assertTrue(shown and shown[0]["media"]["credit"] == "RMF24" and sum(s["length"] for s in shown) <= 10.1, j["log"])
+        self.assertTrue(shown and shown[0]["media"]["credit"] == "RMF24" and sum(s["length"] - s.get("hidden", 0) for s in shown) <= 10.1, j["log"])
         self.assertIn("Video", shown[0]["text"])
         self.assertEqual(len({s["ch"] for s in shown}), 1)
         # пошук ЄС: лише його власні ролики, у підписі власник і «Archivbild»
@@ -648,6 +653,15 @@ class Kit(unittest.TestCase):
         finally:
             media.urllib.request.urlopen = old
             media.set_contact("")
+
+    def test_news_captions(self):
+        """Повний текст унизу: жодне слово не губиться, частини короткі, коротке речення лишається цілим."""
+        from studio import news_captions
+        text = "Die Staatsanwaltschaft in Lublin schließt einen Marschflugkörper vom Typ Ch-101 aus und untersucht nun mögliche Spuren einer Explosion in der Umgebung des Dorfes. Verletzt wurde niemand."
+        words = [{"w": w, "s": i * .4, "e": i * .4 + .2} for i, w in enumerate(text.split())]
+        got = [" ".join(w["w"] for w in g) for g in news_captions(words)]
+        self.assertEqual(" ".join(got), text)
+        self.assertTrue(all(12 < len(x) <= 90 for x in got) and got[-1] == "Verletzt wurde niemand.", got)
 
     def test_silent_site(self):
         """Сайт прийняв з'єднання й замовк: ffmpeg зупиняється за часом або кнопкою, а не чекає вічно."""

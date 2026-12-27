@@ -159,12 +159,13 @@ class ProofMixin:
                 if k not in shots or left < 1.5:
                     break
                 s = p["shots"][k]
-                take = min(left, s["length"] + .5)
+                seen = s["length"] - s.get("hidden", 0)
+                take = min(left, seen + .5)
                 if self.take(p, s, {"id": f"proof-{q['id']}-{round(at * 10)}", "photo": False, "start": round(at, 2), "duration": round(take, 2), "source": "Відео-доказ", "author": q["source"], "page": q["page"],
                                     "files": [(1280, 720, str(f))], "credit": q["source"]}, .5, .5):
                     s.update(own=True, video=True, graphic=None)
                     put += 1
-                at, left = at + s["length"], left - s["length"]
+                at, left = at + seen, left - seen
             q["placed"] = True
             if put:
                 self.log(f"Відео-доказ на місці: {q['source']}, кадр {told + 1}.")

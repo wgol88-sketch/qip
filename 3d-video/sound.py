@@ -63,6 +63,12 @@ def effect(kind, rng):
     if kind == "chime":
         x = _t(1.6)
         return sum(np.sin(2 * np.pi * f * x) * np.exp(-x * (3 + k)) for k, f in enumerate((880, 1318.5, 1760))) * .15
+    if kind == "sting":  # заставка новин: два короткі світлі акорди над низьким ударом
+        x, out = _t(1.7), 0
+        for at, notes in ((0, (293.7, 440, 587.3)), (.19, (392, 587.3, 784))):
+            y = np.clip(x - at, 0, None)
+            out = out + sum(np.sin(2 * np.pi * f * y) + .4 * np.sin(4 * np.pi * f * y) + .2 * np.sin(6 * np.pi * f * y) for f in notes) * np.exp(-y * 3.4) * np.clip(y * 90, 0, 1) * (x >= at)
+        return out * .07 + np.pad(thunk(52, .6), (0, len(x)))[:len(x)] * .45
     if kind == "boom":
         return thunk(46, 1.4) * .9
     return thunk(72, .6) * .8

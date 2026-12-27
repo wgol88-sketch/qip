@@ -231,11 +231,11 @@ class FreshMixin:
             k, n = x["shot"], x["frame"]
             if k in shots and 0 <= n < len(frames) and n not in taken and "media" not in p["shots"][k]:
                 s, it = p["shots"][k], frames[n][0]
-                if it["post"]["channel"].get("quote") and not it["photo"] and quoted.get(it["key"], 0) + s["length"] > QUOTE:
+                if it["post"]["channel"].get("quote") and not it["photo"] and quoted.get(it["key"], 0) + s["length"] - s.get("hidden", 0) > QUOTE:
                     continue  # без відкритої ліцензії беремо з ролика лише коротку цитату
                 if self.take(p, s, option(n), x["x"], x["y"]):
                     taken.add(n)
                     count += 1
-                    quoted[it["key"]] = quoted.get(it["key"], 0) + s["length"]
+                    quoted[it["key"]] = quoted.get(it["key"], 0) + s["length"] - s.get("hidden", 0)
                     s.update(own=True, video=not frames[n][0]["photo"], options=[option(m) for m in dict.fromkeys([n, *range(len(frames))])][:12])
         return count

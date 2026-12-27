@@ -21,6 +21,7 @@ from tts_worker import RATE, read_wav, write_wav
 
 KEYS = ("pexels_key", "pixabay_key", "by_sa", "contact")
 CHAPTER_PAUSE = 0.8
+WIPES = {"map": 2.3, "stripes": 1.9, "fast": .12}  # переходи між новинами: секунд заставки, поки диктор мовчить; ще .45 відкривається кадр
 ROWS, COLS = 6, 6
 STALL = float(os.environ.get("VIDEO3D_STALL", 120))  # довше уривок із сайту не чекаємо  # кадрів і кандидатів на одному аркуші для вибору
 
@@ -219,8 +220,8 @@ class DocMixin:
         chapters = parse_chapters(text, split_sentences)
         if not chapters:
             raise VideoError("Спершу потрібен сценарій.")
-        if len(text) > 30000:
-            raise VideoError("Текст задовгий: до 30 000 знаків, це приблизно 25 хвилин.")
+        if len(text) > (50000 if body.get("format") == "news" else 30000):
+            raise VideoError("Текст задовгий: до 30 000 знаків, це приблизно 25 хвилин. Для новин до 50 000 знаків.")
         with self.lock:
             if self.job["running"]:
                 raise VideoError("Зачекайте: ще виконується попереднє завдання.")
@@ -234,8 +235,12 @@ class DocMixin:
         if p["style"] == "news":
             p["clips"] = footage.clean(body.get("clips"))
             num = lambda v: float(v) if isinstance(v, (int, float)) else 0
+            p["wipe"] = body.get("wipe") if body.get("wipe") in WIPES else ""
+            for c, x in zip([c for c in chapters if c["title"]], body.get("wheres") or []):
+                if isinstance(x, dict) and -180 <= num(x.get("lon")) <= 180 and -80 <= num(x.get("lat")) <= 80:
+                    c["where"] = {"place": str(x.get("place") or "").strip()[:40], "lon": num(x.get("lon")), "lat": num(x.get("lat"))}
             p["proofs"] = [{"story": int(num(x.get("story"))), "id": x["id"], "source": str(x.get("source", ""))[:80], "page": str(x.get("page", ""))[:500], "start": max(0, num(x.get("start"))), "length": min(10, num(x.get("length")))}
-                           for x in body.get("proofs") or [] if isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{10}", str(x.get("id")))][:15]
+                           for x in body.get("proofs") or [] if isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{10}", str(x.get("id")))][:30]
         if body.get("insert3d") == "one" and not 0 <= p["mechanism"] < len(chapters):
             p["mechanism"] = min(1, len(chapters) - 1)
         (self.dir(p["id"]) / "media").mkdir(parents=True, exist_ok=True)
@@ -304,7 +309,7 @@ class DocMixin:
             self.save(p)
         t, chunks, shots = 0.0, [], []
         for i, c in enumerate(p["chapters"]):
-            pause = np.zeros(int((CHAPTER_PAUSE if i else .4) * RATE), np.float32)
+            pause = np.zeros(int((WIPES[p["wipe"]] + .6 if i and c["title"] and p.get("wipe") in WIPES else CHAPTER_PAUSE if i else .4) * RATE), np.float32)
             audio, _ = read_wav(d / f"voice-{i:02}.wav")
             chunks += [pause, audio]
             c["start"] = round(t, 3)
@@ -329,6 +334,9 @@ class DocMixin:
                 merged.append(s)
         for a, b in zip(merged, merged[1:] + [{"start": p["duration"]}]):
             a["length"] = round(b["start"] - a["start"], 3)
+        for k, s in enumerate(merged):
+            if p.get("wipe") in WIPES and s["ch"] and p["chapters"][s["ch"]]["title"] and merged[k - 1]["ch"] != s["ch"]:
+                s["hidden"] = WIPES[p["wipe"]]  # стільки секунд кадр закрито заставкою
         p["shots"] = merged
         self.save(p)
         for i in range(len(p["chapters"])):
@@ -741,16 +749,16 @@ class DocMixin:
 
     # --- монтаж
     def montage(self, p):
-        from studio import BASE_DIR, FPS, SIZES, caption_groups, ffmpeg, ffmpeg_exe
+        from studio import BASE_DIR, FPS, SIZES, caption_groups, ffmpeg, ffmpeg_exe, news_captions, news_captions
         d, (w, h), inside = self.dir(p["id"]), SIZES[p["aspect"]], self.inserted(p)
         segs = d / "segs"
         segs.mkdir(exist_ok=True)
         shots, words = p["shots"], [x for c in p["chapters"] for x in c["words"]]
         total = round(p["duration"] * FPS)
         edges = [round(s["start"] * FPS) for s in shots] + [total]
-        style = hashlib.sha256(b"".join((BASE_DIR / "kit" / n).read_bytes() for n in ("doc.js", "map.js"))).hexdigest()
+        style = hashlib.sha256(b"".join((BASE_DIR / "kit" / n).read_bytes() for n in ("doc.js", "map.js", "wipe.js"))).hexdigest()
         caps = []
-        for g in caption_groups(words) if p["captions"] else []:
+        for g in (news_captions(words) if p.get("style") == "news" else caption_groups(words)) if p["captions"] else []:
             caps.append({"s": g[0]["s"], "e": g[-1]["e"] + .4, "words": g})
         for a, b in zip(caps, caps[1:]):
             a["e"] = min(a["e"], b["s"])
@@ -767,9 +775,20 @@ class DocMixin:
                 sounds += [{"kind": x["kind"], "at": x["at"] + start / FPS} for x in sub.get("sounds", [])]
                 k = q["to"]
             else:
-                m, g, t0 = s.get("media"), s.get("graphic"), start / FPS
+                m, g, c = s.get("media"), s.get("graphic"), p["chapters"][s["ch"]]
+                opens = first[s["ch"]] == k and c["title"] and s["ch"] and len(titles) > 1
+                lower = None
+                if opens and p.get("wipe") in WIPES:
+                    hold = round(WIPES[p["wipe"]] * FPS)
+                    if edges[k + 1] - start - hold >= FPS * .7:
+                        lower = {"title": c["title"], "place": (c.get("where") or {}).get("place", "")}
+                        card = {"frames": hold, "video": False, "wipe": {**lower, **{x: (c.get("where") or {}).get(x) for x in ("lon", "lat")}, "style": p["wipe"], "n": titles[c["title"]], "of": len(titles)}}
+                        jobs.append({**card, "out": hashlib.sha256((json.dumps([card, w, h], ensure_ascii=False, sort_keys=True) + style).encode()).hexdigest()[:20] + ".mp4"})
+                        sounds += [{"kind": "whoosh", "at": start / FPS - .5}, {"kind": "whoosh", "at": (start + hold) / FPS - .15}] + ([{"kind": "sting", "at": start / FPS}] if p["wipe"] != "fast" else [])
+                        start += hold
+                t0 = start / FPS
                 before, after = shots[k - 1] if k else {}, shots[k + 1] if k + 1 < len(shots) else {}
-                spec = {"frames": edges[k + 1] - start, "file": m and m["file"], "video": bool(m and not m["photo"]), "duration": m and m.get("duration"), "x": m and m["x"], "y": m and m["y"],
+                spec = {"frames": edges[k + 1] - start, **({"lower": lower} if lower else {}), "file": m and m["file"], "video": bool(m and not m["photo"]), "duration": m and m.get("duration"), "x": m and m["x"], "y": m and m["y"],
                         "move": k, "lang": p["lang"], "graphic": g, "fade": k == len(shots) - 1}
                 if s.get("map"):
                     was = before.get("map") if k - 1 not in inside and before.get("ch") == s["ch"] else None
@@ -781,8 +800,11 @@ class DocMixin:
                 elif g:
                     sounds.append({"kind": "click", "at": t0 + .2})
                 spec["next"] = bool(g and k + 1 not in inside and same_graphic(g, after.get("graphic")))
-                c = p["chapters"][s["ch"]]
-                if first[s["ch"]] == k and c["title"] and s["ch"] and len(titles) > 1:  # на першому кадрі відео напис заважав би гачку
+                if p.get("wipe") in WIPES and k + 1 < len(shots) and k + 1 not in inside and first.get(after["ch"]) == k + 1 and p["chapters"][after["ch"]]["title"] and len(titles) > 1:
+                    spec["leave"] = True
+                if p.get("style") == "news" and p["captions"]:
+                    spec["subs"] = True
+                if opens and not lower:  # на першому кадрі відео напис заважав би гачку
                     spec["chapter"] = {"n": titles[c["title"]], "title": c["title"]}
                     sounds.append({"kind": "whoosh", "at": t0})
                 spec["captions"] = [{**x, "s": x["s"] - t0, "e": x["e"] - t0, "words": [{**y, "s": y["s"] - t0, "e": y["e"] - t0} for y in x["words"]]}

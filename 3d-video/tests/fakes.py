@@ -116,7 +116,7 @@ elif text.startswith("Make the running order"):
     out = {"order": [1, 1, 99, 0], "same": []}
 elif text.startswith("Write the news programme"):
     n = len(re.findall(r"^Story \d+", text, re.M)); assert "Kyiv says" in text and "PRESS agreed" in text and "responsibility is not established" in text
-    out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "text": ("Ein Video von RMF24 zeigt einen Blitz. " if i == n - 1 and "PROOF flash" in text else "") + f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen." + (" Auch heute zählten sie 7000 Menschen. Mehr ist nicht bekannt." if i == 0 else "")} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
+    out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "place": "Kyjiw, Ukraine", "lon": 30.5, "lat": 50.4, "text": ("Ein Video von RMF24 zeigt einen Blitz. " if i == n - 1 and "PROOF flash" in text else "") + f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen." + (" Auch heute zählten sie 7000 Menschen. Mehr ist nicht bekannt." if i == 0 else "")} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 4
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}

@@ -136,8 +136,8 @@ class FootageMixin:
                 if s.get("footage"):
                     s["footage"]["clips"] = [c for c in s["footage"]["clips"] if c["page"] != body["remove"]]
             return self.save_json("news.json", saved)
-        if not 1 <= len(pick) <= 15:
-            raise VideoError("Оберіть від 1 до 15 новин.")
+        if not 1 <= len(pick) <= 30:
+            raise VideoError("Оберіть від 1 до 30 новин.")
         if body.get("again"):
             for s in pick:
                 s.pop("footage", None)
@@ -172,4 +172,4 @@ def clean(clips):
     for x in clips or []:
         if isinstance(x, dict) and fresh.channel_id(str(x.get("channel"))) and all(isinstance(x.get(k), int) and x[k] >= 0 for k in ("story", "n")):
             out.append({"story": x["story"], "channel": fresh.channel_id(x["channel"]), "n": x["n"], "who": html.unescape(str(x.get("who") or x["channel"]))[:60]})
-    return out[:15 * KEEP]
+    return out[:30 * KEEP]

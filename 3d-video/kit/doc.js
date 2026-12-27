@@ -14,7 +14,7 @@ window.boot = async (w, h) => {
   await Promise.all(['800 40px Inter', '500 20px Mono', 'italic 400 40px Chart', '700 40px Chart'].map(f => document.fonts.load(f, 'AaЖїé')));
 };
 window.load = async s => {
-  S = s; pic = back = null; if (s.map) await chart.load(s, W, H, U); if (!s.src) return; pic = await image(s.src); if (s.map) return;
+  S = s; pic = back = null; if (s.wipe) { await wipe.load(s.wipe, W, H); return; } if (s.map) await chart.load(s, W, H, U); if (!s.src) return; pic = await image(s.src); if (s.map) return;
   if (s.video) return;
   const r = (pic.width / pic.height) / (W / H);
   if (Math.min(r, 1 / r) < .62) { back = document.createElement('canvas'); back.width = W / 8; back.height = H / 8; const b = back.getContext('2d'); b.filter = `blur(${10 * U}px) brightness(.45)`; const k = Math.max(back.width / pic.width, back.height / pic.height) * 1.15; b.drawImage(pic, (back.width - pic.width * k) / 2, (back.height - pic.height * k) / 2, pic.width * k, pic.height * k); }
@@ -84,16 +84,22 @@ function chapter(c, t, d) {
   g.fillStyle = RED; g.fillRect(x, y - 175 * U - (L.length - 1) * s * .5, 170 * U * ez((t - .15) / .5), 9 * U); g.fillStyle = GOLD; font(34 * U, true); g.fillText(String(c.n).padStart(2, '0'), x, y - 195 * U - (L.length - 1) * s * .5); g.fillStyle = '#fff'; font(s); g.letterSpacing = `${-3 * U}px`; L.forEach((l, i) => g.fillText(l, x + (1 - ez((t - .1 - i * .08) / .5)) * 70 * U, y + (i - (L.length - 1) / 2) * s * 1.08)); g.restore();
 }
 function captions(t) {
+  if (S.subs) {
+    const c = (S.captions || []).find(c => t >= c.s && t < c.e); if (!c) return; g.save(); const text = c.words.map(w => w.w).join(' '), max = tall ? W - 130 * U : Math.min(W - 200 * U, 1240 * U); let [L, s] = wrap(text, (tall ? 50 : 45) * U, max, tall ? 4 : 2); const line = s * 1.28;
+    for (let m = max * .95, n = L.length; n > 1 && m > max * .5; m *= .95) { const [M, z] = wrap(text, s, m, 9); if (z !== s || M.length > n) break; L = M; } font(s); // рядки приблизно рівні
+    const w = Math.max(...L.map(l => g.measureText(l).width)) + 56 * U, h = L.length * line + 26 * U, y = H - (tall ? 250 : 46) * U - h; g.globalAlpha = 1; g.fillStyle = 'rgba(6,12,26,.84)'; g.fillRect((W - w) / 2, y, w, h); g.fillStyle = '#fff'; g.textAlign = 'center'; L.forEach((l, i) => g.fillText(l, W / 2, y + 13 * U + line * (i + .74))); g.restore(); return;
+  }
   const c = (S.captions || []).find(c => t >= c.s && t < c.e); if (!c) return; let size = (tall ? 76 : 56) * U, gap, ws, total; const y = H - (tall ? 400 : 100) * U, words = c.words.map(w => w.w); g.save();
   do { font(size); gap = size * .28; ws = words.map(w => g.measureText(w).width); total = ws.reduce((a, b) => a + b, 0) + gap * (ws.length - 1); size *= .95; } while (total > W - 100 * U);
   let x = (W - total) / 2; g.lineJoin = 'round'; g.lineWidth = 12 * U; g.strokeStyle = '#070b14'; c.words.forEach((w, k) => { g.strokeText(words[k], x, y); g.fillStyle = t >= w.s && t < (c.words[k + 1]?.s ?? c.e) ? GOLD : '#fff'; g.fillText(words[k], x, y); x += ws[k] + gap; }); g.restore();
 }
 window.frame = async (n, src) => {
   if (src) pic = await image(src);
-  const t = n / S.fps, d = S.frames / S.fps; g.globalAlpha = 1; g.filter = 'none'; photo(t / d, t);
-  const q = S.graphic; if (q && DRAW[q.type] && !(S.chapter && d < 5)) { const from = S.chapter ? 3.3 : S.prev ? -9 : .15, k = ez((t - from) / .45) * (S.next ? 1 : 1 - io((t - d + .3) / .3)); if (k > 0) { g.save(); DRAW[q.type](q, k, S.prev ? t : t - from); g.restore(); } }
+  const t = n / S.fps, d = S.frames / S.fps; g.globalAlpha = 1; g.filter = 'none'; if (S.wipe) { wipe.card(g, S.wipe, t, d, W, H, U, { wrap, font, fit }); return out.toDataURL('image/jpeg', .93); } photo(t / d, t);
+  const q = S.graphic; if (q && DRAW[q.type] && !((S.chapter || S.lower) && d < 5)) { const from = S.lower ? 5 : S.chapter ? 3.3 : S.prev ? -9 : .15, k = ez((t - from) / .45) * (S.next ? 1 : 1 - io((t - d + .3) / .3)); if (k > 0) { g.save(); DRAW[q.type](q, k, S.prev ? t : t - from); g.restore(); } }
   if (S.chapter) chapter(S.chapter, t, d);
+  if (S.lower) wipe.lower(g, S.lower, t, d, W, H, U, S.captions?.length, { wrap, font, fit });
   if (S.tag) { g.save(); g.globalAlpha = 1; g.textAlign = 'right'; font(24 * U, true); const w = g.measureText(S.tag).width; g.fillStyle = 'rgba(8,11,17,.62)'; g.fillRect(W - w - 74 * U, 38 * U, w + 36 * U, 46 * U); g.fillStyle = '#fff'; g.fillText(S.tag, W - 56 * U, 69 * U); g.restore(); }
-  captions(t); if (S.fade) { const f = io((t - d + .8) / .7); if (f > 0) { g.globalAlpha = f; g.fillStyle = '#05080f'; g.fillRect(0, 0, W, H); } }
+  captions(t); if (S.leave) wipe.close(g, t - d, W, H); if (S.lower) wipe.open(g, t, W, H); if (S.fade) { const f = io((t - d + .8) / .7); if (f > 0) { g.globalAlpha = f; g.fillStyle = '#05080f'; g.fillRect(0, 0, W, H); } }
   return out.toDataURL('image/jpeg', .93);
 };

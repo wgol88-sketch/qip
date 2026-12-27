@@ -13,6 +13,8 @@ import proof
 from fresh import SOURCE
 from style import pace, robotic
 
+MOST = 30       # новин в одному випуску
+BATCH = 8       # стільки новин Claude пише за один раз, щоб останні не виходили куцими
 REGIONS = {
     "ua": ("Україна", "Ukraine", "Ukrainian and English"), "de": ("Німеччина", "Germany", "German"), "pl": ("Польща", "Poland", "Polish"),
     "eu": ("Європейський Союз", "the European Union: its institutions and member states other than Germany and Poland", "English, French, Italian and Spanish"),
@@ -131,25 +133,33 @@ def write(brain, stories, lang, language, seconds, date, stage, log):
     n, words = len(stories), round(seconds * pace(lang))
     each = round((words - 60) / n)
     notes = ["\n".join(["- " + f for f in s["facts"]] + [f"- When: {s['when']}"] + ([f"- Disputed or attributed: {s['sides']}"] if s["sides"] else []) + press_notes(s.get("press")) + proof.note(s) + footage.note(s)) for s in stories]
-    listing = "\n\n".join(f"Story {i + 1} ({REGIONS[s['region']][1]}):\n{x}" for i, (s, x) in enumerate(zip(stories, notes)))
     writer = f"You write spoken news in {language} for a calm, precise daily world news programme. Spoken words only: no headings, brackets, links or markup."
     stage("Пишу випуск")
-    out = brain.ask(writer, f"""Write the news programme of {date}: about {words} words in {language}.
+    def compose(at):
+        part = list(range(at, min(at + BATCH, n)))
+        listing = "\n\n".join(f"Story {i + 1} ({REGIONS[stories[i]['region']][1]}):\n{notes[i]}" for i in part)
+        rest = "" if n <= BATCH else f"\nThis is part {at // BATCH + 1} of a programme with {n} stories: write only the stories {part[0] + 1} to {part[-1] + 1}." + (" `intro`, `titles`, `description` and `end` are for the whole programme; its most important stories are in this part." if not at else " `intro`, `end`, `titles`, `description` and `plot` are already written: leave them empty.")
+        got = brain.ask(writer, f"""Write the news programme of {date}: about {60 + each * len(part)} words in {language}.{rest}
 {listing}
 
 - `intro`: 30-50 words. No greeting and no channel name: the two or three most important things of the day in plain sentences, with the date.
-- `stories`: all {n}, in this order, about {each} words each, the more important ones longer. `title`: 2-5 words in {language}. `text`: first what happened, where and when; then the detail that makes it clear; then why it matters or what comes next according to the sources.
+- `stories`: all {len(part)}, in this order, about {each} words each, the more important ones longer. `title`: 2-5 words in {language}. `text`: first what happened, where and when; then the detail that makes it clear; then why it matters or what comes next according to the sources.
 - Your own wording: never copy sentences from the outlets. A quotation only when the notes contain the exact words, with the speaker.
 - Every claim of a government, an army or a party keeps its owner in the sentence ("nach Angaben aus Kyjiw", "Moskau erklärt"). What is not confirmed is said to be not confirmed. No opinion, no mockery, no drama, no guesses about motives. Neutral words for all sides.
 - Where a story has a status "contradict" or "only one side", give each version one sentence with its owner, say what the evidence shows, and leave open who is responsible. Never decide it by how many countries or outlets say so, and never name a culprit the notes do not prove.
 - Deaths and injuries are said plainly and once, with the number and its source: the ordinary words of a news desk ("getötet", "ums Leben gekommen", "killed"). No euphemisms or altered spellings, no description of wounds, bodies or suffering, nothing that uses the dead for suspense.
+- `place`, `lon`, `lat`: where the story happens, for a map between the stories: town and country, or only the country, in {language}, up to 28 characters, with its true coordinates in degrees (west and south negative).
 - Short sentences for the ear. Lead from one story to the next with half a sentence at most. Say numbers as a presenter would read them.
 - `end`: one or two sentences, about 15 words, that close the programme without asking for a subscription.
 - `titles`: 3 honest video titles in {language}, up to 70 characters, naming the two strongest events; no shouting; when people died, name the event calmly and never lead with the dead as a lure. `description`: 3 sentences in {language}. `plot`: 2 sentences in Ukrainian about how the programme is built.
 Only facts from the notes.""",
-                    obj(intro=text_(), stories=list_(obj(title=text_(), text=text_())), end=text_(), titles=list_(text_()), description=text_(), plot=text_()))
-    if len(out["stories"]) != n:
-        raise BrainError("Claude написав не всі новини. Натисніть «Написати випуск» ще раз.")
+                    obj(intro=text_(), stories=list_(obj(title=text_(), text=text_(), place=text_(), lon=dict(type="number"), lat=dict(type="number"))), end=text_(), titles=list_(text_()), description=text_(), plot=text_()))
+        if len(got["stories"]) != len(part):
+            raise BrainError("Claude написав не всі новини. Натисніть «Написати випуск» ще раз.")
+        return got
+    with ThreadPoolExecutor(3) as pool:
+        parts = list(pool.map(compose, range(0, n, BATCH)))
+    out = {**parts[0], "stories": [x for p in parts for x in p["stories"]]}
     done, lock = [0], threading.Lock()
     stage("Звіряю кожну новину з джерелами", 0, n + 1)
 
@@ -180,7 +190,7 @@ Only facts from the notes.""",
     log(f"Випуск: новин {n}, слів {count}.")
     return {"mode": "doc", "format": "news", "topic": f"Новини дня, {date}", "lang": lang, "titles": out["titles"][:3], "plot": out["plot"], "description": out["description"], "script": script,
             "sources": list({s["url"]: {"title": s["title"], "url": s["url"]} for x in stories for s in x["sources"] + (x.get("press") or {}).get("views", []) + (x.get("press") or {}).get("evidence", [])}.values()), "facts": every, "style_left": [x for t in texts for x in robotic(t, lang)][:20],
-            "checks": [c for _, cs in got for c in cs], "mechanism": -1, "words": count, "seconds": round(count / pace(lang))}
+            "checks": [c for _, cs in got for c in cs], "wheres": [{k: s[k] for k in ("place", "lon", "lat")} for s in out["stories"]], "mechanism": -1, "words": count, "seconds": round(count / pace(lang))}
 
 
 class NewsMixin:
@@ -237,7 +247,7 @@ class NewsMixin:
         stories = [s for r in regions for s in draft[r]["stories"]]
         if not stories:
             raise BrainError("Не знайшлося новин, які підтверджують два незалежні джерела. Спробуйте пізніше або додайте країни.")
-        count = max(3, min(12, round(int(body.get("seconds") or 540) / 60)))
+        count = max(3, min(30, round(int(body.get("seconds") or 540) / 60)))
         self.stage("Складаю порядок випуску")
         new = {"at": time.time(), "regions": regions, "count": count, "stories": arrange(brain, stories, count)}
         self.save_json("news.json", new)
@@ -272,15 +282,15 @@ class NewsMixin:
         saved = self.news()
         have, lang = saved["stories"], body.get("lang") if body.get("lang") in LANGS else "de"
         chosen = [have[int(i)] for i in dict.fromkeys(body.get("stories") or []) if 0 <= int(i) < len(have)]
-        if not 1 <= len(chosen) <= 15:
-            raise VideoError("Оберіть від 1 до 15 новин.")
+        if not 1 <= len(chosen) <= MOST:
+            raise VideoError(f"Оберіть від 1 до {MOST} новин.")
 
         def go():
             speed, date = speed_of(body), datetime.now().astimezone()
             self.compare_press(self.doc_brain(body.get("model")), chosen, datetime.now(timezone.utc))
             self.save_json("news.json", saved)
             self.find_footage(self.doc_brain(body.get("model")), chosen, lambda: self.save_json("news.json", saved))
-            s = write(self.doc_brain(body.get("model")), chosen, lang, LANGS[lang][0], max(120, min(int(body.get("seconds") or 540), 1200)) * speed, f"{date:%Y-%m-%d}", self.stage, self.log)
+            s = write(self.doc_brain(body.get("model")), chosen, lang, LANGS[lang][0], max(120, min(int(body.get("seconds") or 540), 2400)) * speed, f"{date:%Y-%m-%d}", self.stage, self.log)
             s["seconds"] = round(s["seconds"] / speed)
             s["proofs"] = [{"story": n, **{k: x["proof"][k] for k in ("id", "source", "page", "start", "length")}} for n, x in enumerate(chosen) if (x.get("proof") or {}).get("match") == "yes"]
             s["clips"] = [{"story": n, **{k: c[k] for k in ("channel", "n", "who")}} for n, x in enumerate(chosen) for c in (x.get("footage") or {}).get("clips", []) if not c["closed"]]

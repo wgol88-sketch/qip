@@ -114,6 +114,31 @@ def ffmpeg(*args, timeout=3600, stopped=lambda: False):
         raise VideoError("ffmpeg: " + err.strip()[-600:])
 
 
+def news_captions(words, most=84):
+    """Повний текст унизу, як на телеканалах: речення цілком або двома-трьома рівними частинами, по два рядки."""
+    out, cur = [], []
+
+    def close(ws):
+        size, parts = len(" ".join(w["w"] for w in ws)), []
+        n = -(-size // most)
+        want, part = size / n, []
+        for i, w in enumerate(ws):
+            part.append(w)
+            now, left = len(" ".join(x["w"] for x in part)), len(" ".join(x["w"] for x in ws[i + 1:]))
+            soft = w["w"][-1] in ",;:" and now >= want * .5  # краще різати на комі
+            comma = any(x["w"][-1] in ",;:" and now + len(" ".join(y["w"] for y in ws[i + 1:i + 2 + j])) < most for j, x in enumerate(ws[i + 1:i + 6]))
+            if left > 14 and len(" ".join(x["w"] for x in part + ws[i + 1:])) > most and (soft or now + len(ws[i + 1]["w"]) >= most or now >= want and not comma):
+                parts.append(part)
+                part = []
+        out.extend(parts + ([part] if part else []))
+    for a, b in zip(words, words[1:] + [None]):
+        cur.append(a)
+        if not b or re.search(r"[.!?…][\"»“”)]*$", a["w"]) and (b["s"] - a["e"] > .12 or len(cur) > 5):
+            close(cur)
+            cur = []
+    return out
+
+
 def caption_groups(words, most=4, chars=20):
     groups, cur = [], []
     for w in words:
