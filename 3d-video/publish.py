@@ -134,7 +134,57 @@ Return all {len(covers)} in the same order, with corrected settings where someth
                      obj(covers=list_(obj(**COVER))), images=images)["covers"]
 
 
+def cover_words(c, lang):
+    """Усе, що глядач читає на обкладинці."""
+    look = c.get("look", "big")
+    return " / ".join(x for x in (("" if look == "clean" else c["text"]), c.get("tag") if look in ("big", "plates") else "", BAND.get(lang, BAND["en"]) if look == "issue" else "") if x)
+
+
+def to_translate(seo, lang):
+    """Назви й обкладинки, де перекладу немає або напис відтоді змінився."""
+    return ([i for i, t in enumerate(seo["titles"]) if not t.get("uk")], [i for i, c in enumerate(seo["covers"]) if not c.get("about") or c.get("said") != cover_words(c, lang)])
+
+
+def translate(brain, p, seo):
+    """Переклад для автора: що написано і про що це. На саму обкладинку він не потрапляє."""
+    titles, covers = to_translate(seo, p["lang"])
+    if not titles and not covers:
+        return
+    said = {i: cover_words(seo["covers"][i], p["lang"]) for i in covers}
+    show = lambda i: ", ".join(seo["frames"][q["frame"]]["name"][:110] for q in [seo["covers"][i]] + (seo["covers"][i].get("more") or []) + (seo["covers"][i].get("people") or [])) if not seo["covers"][i].get("own") else "the author's own picture"
+    o = brain.ask("You translate YouTube titles and thumbnail words into plain, natural Ukrainian for an author who does not read the language of the video.",
+                  f"""Translate for the author. The video: {p['title']}
+Narration, for the meaning only:
+{p['text'][:9000]}
+
+Titles:
+{chr(10).join(f"{i}: {seo['titles'][i]['text']}" for i in titles) or "none"}
+Thumbnails, their words and what the pictures show:
+{chr(10).join(f"{i}: words: {said[i] or '(no words)'}; pictures: {show(i)}" for i in covers) or "none"}
+
+For every title: `uk` = the exact meaning in Ukrainian, a question stays a question; `about` = empty.
+For every thumbnail: `uk` = translation of its words in the same order, without additions, empty when there are no words; `about` = one sentence of up to 20 words in Ukrainian: which event or question from the narration these words and pictures are about. If a word means something the narration does not say, tell it there.""",
+                  obj(titles=list_(obj(n=dict(type="integer"), uk=text_(), about=text_())), covers=list_(obj(n=dict(type="integer"), uk=text_(), about=text_()))), model="sonnet", timeout=300)
+    for x in o["titles"]:
+        if x["n"] in titles:
+            seo["titles"][x["n"]]["uk"] = one_line(x["uk"], 200)
+    for x in o["covers"]:
+        if x["n"] in covers:
+            seo["covers"][x["n"]].update(uk=one_line(x["uk"], 200), about=one_line(x["about"], 300), said=said[x["n"]])
+
+
 class PublishMixin:
+    def explain(self, p, seo):
+        """Збій перекладу не псує самі обкладинки."""
+        if p["lang"] == "uk":
+            return
+        self.stage("Перекладаю написи українською")
+        try:
+            translate(self.brain(p.get("model")), p, seo)
+        except (BrainError, KeyError, TypeError) as e:
+            if not self.cancelled.is_set():
+                self.log(f"⚠️ Переклад написів не вийшов: {e}")
+
     def seo_file(self, pid):
         return self.dir(pid) / "seo.json"
 
@@ -374,6 +424,7 @@ class PublishMixin:
                 seo["covers"].append(c)
             if own:
                 self.draw_covers(p, seo, range(len(seo["covers"]) - len(own), len(seo["covers"])))
+            self.explain(p, seo)
             seo["built"] = uuid.uuid4().hex[:8]
             self.keep_seo(p, seo)
         finally:
@@ -403,6 +454,11 @@ class PublishMixin:
         seo, n = self.seo(p["id"]), body.get("cover")
         if not seo:
             raise VideoError("Спершу натисніть «Підготувати для YouTube».")
+        if body.get("translate"):  # для відео, зроблених раніше
+            def words():
+                self.explain(p, seo)
+                self.keep_seo(p, seo)
+            return self.start(p["id"], words)
         if n is not None and not 0 <= int(n) < len(seo["covers"]):
             raise VideoError("Немає такої обкладинки.")
         src = VIDEO_DIR / "tmp" / str(body.get("file") or "").split("/")[-1].split("\\")[-1]
@@ -423,11 +479,13 @@ class PublishMixin:
             else:
                 i = int(i)
                 c = seo["covers"][i]
+                kept = {k: c[k] for k in ("uk", "about", "said") if k in c}
                 new = clean_cover({**c, **{k: body[k] for k in ("text", "accent", "side", "color", "tag", "look") if k in body}}, len(seo["frames"]))
                 if new["side"] != c["side"] and c.get("own"):
                     new["x"] = .5
-                seo["covers"][i] = {**new, **({"own": c["own"]} if c.get("own") else {})}
+                seo["covers"][i] = {**new, **kept, **({"own": c["own"]} if c.get("own") else {})}
             self.draw_covers(p, seo, [i])
+            self.explain(p, seo)
             seo["built"] = uuid.uuid4().hex[:8]
             self.keep_seo(p, seo)
         self.start(p["id"], go)
@@ -436,5 +494,7 @@ class PublishMixin:
         seo = self.seo(p["id"])
         if not seo or not p.get("video"):
             return None
-        return {**{k: seo.get(k) for k in ("titles", "tags", "hashtags", "prompt", "built")}, "about": self.about(p),
-                "covers": [{**{k: c.get(k) for k in ("text", "accent", "side", "color", "idea", "tag", "look")}, "own": bool(c.get("own")), "file": f"cover-{i + 1}.jpg"} for i, c in enumerate(seo["covers"])]}
+        late = p["lang"] != "uk" and any(to_translate(seo, p["lang"]))
+        fresh = lambda c: c.get("said") == cover_words(c, p["lang"])
+        return {"untranslated": late, **{k: seo.get(k) for k in ("titles", "tags", "hashtags", "prompt", "built")}, "about": self.about(p),
+                "covers": [{**{k: c.get(k) for k in ("text", "accent", "side", "color", "idea", "tag", "look")}, "words": cover_words(c, p["lang"]), "uk": c.get("uk", "") if fresh(c) else "", "about": c.get("about", "") if fresh(c) else "", "own": bool(c.get("own")), "file": f"cover-{i + 1}.jpg"} for i, c in enumerate(seo["covers"])]}

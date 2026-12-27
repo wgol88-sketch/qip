@@ -48,7 +48,7 @@
   .titles { display:flex; flex-direction:column; gap:6px; align-items:flex-start; } .titles button { text-align:left; font-size:14px; } .titles .on { border-color:var(--accent); }
   .yt { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:26px; display:grid; gap:18px; } .yt h2 { margin:0; font-size:17px; } .yt h3 { margin:0; font-size:13px; }
   .yt > * { min-width:0; } .yt .line { flex-wrap:wrap; } .yt li.line { flex-wrap:nowrap; } .yt pre { overflow-wrap:anywhere; } .yt .line { display:flex; gap:10px; align-items:center; justify-content:space-between; } .yt .ghost { flex:none; } .yt ol { margin:0; padding:0; list-style:none; display:grid; gap:8px; } .yt pre { margin:0; font:inherit; font-size:13px; color:var(--text); max-height:220px; }
-  .covers { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:16px; } .covers img { width:100%; border-radius:8px; display:block; cursor:zoom-in; aspect-ratio:var(--ar); object-fit:cover; background:#000; } .covers > div { display:grid; gap:8px; align-content:start; } .covers .line { justify-content:flex-start; flex-wrap:wrap; }
+  .covers { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:16px; } .covers img { width:100%; border-radius:8px; display:block; cursor:zoom-in; aspect-ratio:var(--ar); object-fit:cover; background:#000; } .covers > div { display:grid; gap:8px; align-content:start; } .uk { font-size:14px; line-height:1.45; color:#ffc98a; } .covers .line { justify-content:flex-start; flex-wrap:wrap; }
   hr { border:0; border-top:1px solid var(--line); width:100%; margin:2px 0; }
   a { color:var(--accent); }
   .projects { display:flex; flex-direction:column; gap:4px; }
@@ -294,12 +294,12 @@ function youtube(p) {
   if (!s) return `<section class="yt"><div class="line"><div><h2>Для YouTube</h2><span class="hint">Назви, опис, теги, хештеги й три обкладинки. Займе кілька хвилин.</span></div><button class="btn" id="ytMake" ${dis}>Підготувати для YouTube</button></div></section>`;
   const colors = { yellow:"жовтий", red:"червоний", orange:"помаранчевий", cyan:"блакитний" };
   return `<section class="yt"><div class="line"><h2>Для YouTube</h2><button class="ghost" id="ytMake" ${dis}>Придумати заново</button></div>
-    <div><h3>Обкладинки</h3></div><div class="covers">${s.covers.map((c, i) => `<div><img src="${media(c.file, s.built)}" alt="Обкладинка ${i + 1}: ${esc(c.text)}"><span class="hint">${esc(c.idea)}</span>
+    <div class="line"><h3>Обкладинки</h3>${s.untranslated ? `<button class="ghost" id="ytUk" ${dis}>Перекласти українською</button>` : ""}</div><div class="covers">${s.covers.map((c, i) => `<div><img src="${media(c.file, s.built)}" alt="Обкладинка ${i + 1}: ${esc(c.text)}">${c.about ? `<div class="uk">${c.uk ? `<b>Переклад:</b> ${esc(c.uk)}<br>` : ""}<b>Про що:</b> ${esc(c.about)}</div>` : ""}<span class="hint">${esc(c.idea)}</span>
       <input type="text" value="${esc(c.text)}" data-ctext="${i}" aria-label="Напис на обкладинці ${i + 1}" maxlength="60" ${dis}>
       <input type="text" value="${esc(c.tag || "")}" data-ctag="${i}" aria-label="Штамп у кутку обкладинки ${i + 1}" placeholder="Штамп у кутку, можна порожньо" maxlength="22" ${dis}>
       <div class="line"><select data-clook="${i}" aria-label="Вигляд обкладинки ${i + 1}" style="width:auto" ${dis}>${Object.entries({ big:"Великі слова", issue:"Випуск дня", plates:"Плашки", clean:"Чисте фото" }).map(([k, v]) => `<option value="${k}" ${k === (c.look || "big") ? "selected" : ""}>${v}</option>`).join("")}</select><button class="ghost" data-cdraw="${i}" ${dis}>Змінити напис</button><button class="ghost" data-cside="${i}" ${dis}>Текст ${c.side === "left" ? "праворуч" : "ліворуч"}</button><select data-ccolor="${i}" aria-label="Колір слова" style="width:auto" ${dis}>${Object.entries(colors).map(([k, v]) => `<option value="${k}" ${k === c.color ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`).join("")}</div>
     <div class="line" style="align-items:flex-start"><div><h3>Обкладинка з Nano Banana</h3><span class="hint">Скопіюйте запит, вставте в Gemini, збережіть картинку й завантажте сюди. Напис програма додасть сама.</span></div><div class="line"><button class="ghost" data-copy="prompt">Копіювати запит</button><button class="ghost" id="ytOwn" ${dis}>Завантажити картинку</button><input type="file" id="ytFile" accept=".jpg,.jpeg,.png,.webp" hidden></div></div>
-    <div><h3 style="margin-bottom:8px">Назва</h3><ol>${s.titles.map((t, i) => `<li class="line"><div>${esc(t.text)}<br><span class="hint">${t.text.length} знаків · ${esc(t.why)}</span></div><button class="ghost" data-title-copy="${i}">Копіювати</button></li>`).join("")}</ol></div>
+    <div><h3 style="margin-bottom:8px">Назва</h3><ol>${s.titles.map((t, i) => `<li class="line"><div>${esc(t.text)}<br>${t.uk ? `<span class="uk">${esc(t.uk)}</span><br>` : ""}<span class="hint">${t.text.length} знаків · ${esc(t.why)}</span></div><button class="ghost" data-title-copy="${i}">Копіювати</button></li>`).join("")}</ol></div>
     <div><div class="line"><h3>Опис</h3><button class="ghost" data-copy="about">Копіювати</button></div><pre>${esc(s.about)}</pre></div>
     <div><div class="line"><h3>Теги</h3><button class="ghost" data-copy="tags">Копіювати</button></div><pre>${esc(s.tags.join(", "))}</pre></div>
     <div><div class="line"><h3>Хештеги (вже є в описі)</h3><button class="ghost" data-copy="hashtags">Копіювати</button></div><pre>${esc(s.hashtags.join(" "))}</pre></div></section>`;
@@ -314,6 +314,7 @@ function bindYoutube(p) {
   all("[data-cdraw]").forEach(b => b.onclick = () => redraw(+b.dataset.cdraw, { text:words(b.dataset.cdraw), tag:tag(b.dataset.cdraw) })); all("[data-ctext], [data-ctag]").forEach(t => t.onkeydown = e => { const i = t.dataset.ctext ?? t.dataset.ctag; if (e.key === "Enter") redraw(+i, { text:words(i), tag:tag(i) }); });
   all("[data-cside]").forEach(b => b.onclick = () => redraw(+b.dataset.cside, { text:words(b.dataset.cside), side:s.covers[b.dataset.cside].side === "left" ? "right" : "left" })); all("[data-ccolor]").forEach(b => b.onchange = () => redraw(+b.dataset.ccolor, { text:words(b.dataset.ccolor), color:b.value }));
   all("[data-clook]").forEach(b => b.onchange = () => redraw(+b.dataset.clook, { text:words(b.dataset.clook), tag:tag(b.dataset.clook), look:b.value }));
+  if ($("ytUk")) $("ytUk").onclick = async () => { if (await ready()) run(() => api("cover", { id:p.id, translate:true })); };
   $("ytOwn").onclick = () => $("ytFile").click(); $("ytFile").onchange = () => { const f = $("ytFile").files[0]; if (f) run(async () => api("cover", { id:p.id, file:await upload(f) })); };
 }
 function renderDoc() {
@@ -415,7 +416,7 @@ async function poll() {
     if (chatWaits()) await loadChat();
     if (j.running && j.project && j.stage !== last) { last = j.stage; if (closed !== j.project && (!project || project.id === j.project)) { project = await api("project?id=" + j.project); if (document.activeElement?.id !== "wish") render(); } }
     document.querySelectorAll("#mVoice button:not([data-close]), #nWrite, #nClips, [data-deep], #resume, #moreVideo, #rematch, #change, #undo, #build, #mShot button:not([data-close])").forEach(b => b.disabled = j.running);
-    document.querySelectorAll("#ytMake, #ytOwn, .covers button, .covers input, .covers select").forEach(b => b.disabled = j.running);
+    document.querySelectorAll("#ytMake, #ytOwn, #ytUk, .covers button, .covers input, .covers select").forEach(b => b.disabled = j.running);
     if (!j.running) {
       polling = false; const f = after; after = null;
       if (j.project && closed !== j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();
