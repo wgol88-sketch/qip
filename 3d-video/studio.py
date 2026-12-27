@@ -18,6 +18,7 @@ from chat import ChatMixin
 from fresh import FreshMixin
 from news import NewsMixin
 from proof import ProofMixin
+from footage import FootageMixin
 from publish import PublishMixin
 from sound import write_bed
 from tts_worker import RATE, louder, read_wav, shape, take_key, write_wav
@@ -129,7 +130,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):

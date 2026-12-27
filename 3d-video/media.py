@@ -1,4 +1,5 @@
 """Пошук справжніх фото й відео: Wikimedia Commons без ключа, Pexels і Pixabay з безкоштовними ключами."""
+import http.client
 import json
 import os
 import re
@@ -32,6 +33,9 @@ def set_contact(text):
     return contact[0]
 
 
+broken = http.client.IncompleteRead  # нижче ім'я http уже зайняте функцією
+
+
 def http(url, headers=None, timeout=60, stopped=lambda: False, patience=90):
     """Один запит за раз до кожного сайту. На «забагато запитів» чекає й повторює, разом не довше за patience секунд."""
     end = time.time() + patience
@@ -55,7 +59,7 @@ def http(url, headers=None, timeout=60, stopped=lambda: False, patience=90):
             if time.time() + wait > end:
                 raise
             _last[host] = time.time() + wait  # інші запити до цього сайту теж чекають
-        except urllib.error.URLError:
+        except (urllib.error.URLError, ConnectionError, broken):  # зв'язок обірвався, зокрема посеред файлу
             if attempt >= 2 or time.time() + 2 > end:
                 raise
             wait = 2

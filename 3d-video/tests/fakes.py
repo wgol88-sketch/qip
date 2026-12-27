@@ -84,6 +84,15 @@ elif text.startswith("News desk, comparison of the press"):
     print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Links: " + json.dumps([{"title": "t", "url": u} for u in urls])}]}}))
     V = lambda u, o="Reuters", st=False: {"country": "Країна", "outlet": u.split("/")[2], "url": u, "says": "винна сторона Б", "origin": o, "state": st}
     out = {"views": [V(u) for u in urls] + [V("https://made.up/x", "own reporting")], "agreed": ["PRESS agreed"], "disputed": [{"question": "Хто винен?", "versions": [{"claim": "Б", "by": "А"}, {"claim": "А", "by": "Б"}]}], "evidence": [{"kind": "video", "what": "w", "supports": "s", "url": "https://made.up/video", "title": "t"}], "status": "confirmed", "summary": "Підсумок"}
+elif text.startswith("News desk, who filmed it"):
+    count("leads")
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"YT","url":"https://www.youtube.com/watch?v=1"}]'}]}}))
+    out = {"channels": [{"handle": "@DSNS_Test", "who": "DSNS Test", "words": ["Місто"]}, {"handle": "FanPage", "who": "Police", "words": []}, {"handle": "no such!", "who": "X", "words": []}] if "Germany 0" in text else [],
+           "pages": [{"title": "YT", "url": "https://www.youtube.com/watch?v=1", "what": "запис"}, {"title": "no", "url": "https://made.up/y", "what": "x"}]}
+elif text.startswith("Pick footage of one event"):
+    count("pick footage"); assert "Alt" not in text and "Weitergeleitet" not in text
+    ns = [(int(n), c) for n, c in re.findall(r"^Post (\d+) \[([^,]*)", text, re.M)]
+    out = {"channels": [{"handle": "DSNS_Test", "genuine": True}, {"handle": "FanPage", "genuine": False}], "posts": [{"number": n, "shows": "FOOTAGE crew"} for n, _ in ns] + [{"number": 99, "shows": "x"}]}
 elif text.startswith("News desk, check of a video"):
     count("proof"); assert images
     print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"RMF","url":"https://rmf24.pl/v"}]'}]}}))
@@ -100,12 +109,14 @@ elif text.startswith("Match posts with news stories"):
     out = {"stories": [{"story": 1, "posts": [int(n) for n, x in re.findall(r"^Post (\d+) \[([^,\]]*)", text, re.M) if "Генштаб" in x] * 2 + [77]}, {"story": 99, "posts": [0]}]}
 elif text.startswith("The image shows numbered frames of official footage"):
     ks = [int(k) for k in re.findall(r"^Shot (\d+):", text, re.M)]
-    out = {"picks": [{"shot": ks[0], "frame": 0, "x": .5, "y": .5}, {"shot": ks[0], "frame": 1, "x": .5, "y": .5}, {"shot": 9999, "frame": 2, "x": .5, "y": .5}, {"shot": ks[-1], "frame": 0, "x": .5, "y": .5}]}
+    if "DSNS Test" in text:
+        assert len(ks) > 2
+    out = {"picks": [{"shot": k, "frame": n, "x": .5, "y": .5} for n, k in enumerate(ks[:2])] + [{"shot": ks[-1], "frame": int(re.search(r"No (\d+): [^\n]*Генштаб", text)[1]), "x": .5, "y": .5}]} if "DSNS Test" in text else {"picks": [{"shot": ks[0], "frame": 0, "x": .5, "y": .5}, {"shot": ks[0], "frame": 1, "x": .5, "y": .5}, {"shot": 9999, "frame": 2, "x": .5, "y": .5}, {"shot": ks[-1], "frame": 0, "x": .5, "y": .5}]}
 elif text.startswith("Make the running order"):
     out = {"order": [1, 1, 99, 0], "same": []}
 elif text.startswith("Write the news programme"):
     n = len(re.findall(r"^Story \d+", text, re.M)); assert "Kyiv says" in text and "PRESS agreed" in text and "responsibility is not established" in text
-    out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "text": ("Ein Video von RMF24 zeigt einen Blitz. " if i == n - 1 and "PROOF flash" in text else "") + f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen."} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
+    out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "text": ("Ein Video von RMF24 zeigt einen Blitz. " if i == n - 1 and "PROOF flash" in text else "") + f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen." + (" Auch heute zählten sie 7000 Menschen. Mehr ist nicht bekannt." if i == 0 else "")} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 4
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}
@@ -304,6 +315,8 @@ class Media(BaseHTTPRequestHandler):
             at = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - hours * 3600))
             player = lambda video: f"""<a class="tgme_widget_message_video_player js" href="https://t.me/{channel}/{n}?single"><i class="tgme_widget_message_video_thumb" style="background-image:url('{base}/f/{n}.jpg')"></i>{video}<time class="message_video_duration js-message_video_duration">1:40</time></a>"""
             return f"""<div class="tgme_widget_message_wrap js"><div class="tgme_widget_message" data-post="{channel}/{n}">{extra}{player(f'<video src="{base}/x/f.mp4" class="v"></video>')}{player('')}<div class="tgme_widget_message_text js" dir="auto">{text}<br/>mehr</div><time datetime="{at}" class="time">x</time></div></div>"""
+        if channel in ("DSNS_Test", "FanPage"):
+            return f'<div class="tgme_channel_info_header_title"><span>{channel}</span></div><div class="tgme_channel_info_description">Official</div>' + post(1, "Alt", 200) + post(2, "Weitergeleitet", 2, '<div class="tgme_widget_message_forwarded_from">x</div>') + post(7, "Einsatz", 3)
         if channel != "GeneralStaffZSU":
             return "<html></html>"
         return post(1, "Alt", 90) + post(2, "Weitergeleitet", 2, '<div class="tgme_widget_message_forwarded_from">x</div>') + post(3, "Frisch", 1)

@@ -267,6 +267,13 @@ class News(App):
             self.assertEqual(j["error"], "", j["log"])
         x = [s["proof"] for s in self.call("/api/news")["stories"]]
         self.assertEqual([(y["match"], y["source"], y["length"]) for y in x], [("unclear", "Me", 10), ("yes", "RMF24", 10)])
+        # відео служб: чужий канал, старе, переслане й вигадані сторінки відпали
+        self.call("/api/news/footage", {"stories": [0, 1]})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        f = [s["footage"] for s in self.call("/api/news")["stories"]]
+        self.assertEqual([[(c["page"], c["who"]) for c in y["clips"]] for y in f], [[("https://t.me/DSNS_Test/7", "DSNS Test")], []], j["log"])
+        self.assertEqual([len(y["pages"]) for y in f], [1, 1])
         self.call("/api/news/write", {"stories": [0, 1], "lang": "de", "seconds": 120})
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
@@ -278,17 +285,19 @@ class News(App):
         p = json.loads((self.tmp / "video" / "projects" / pid / "project.json").read_text())
         self.assertEqual((p["style"], p["video"], p["inserts"]), ("news", "video.mp4", []))
         # свіже відео з Telegram: лише сьогоднішнє, не переслане, з підписом джерела; решта посиланнями
-        self.assertEqual((p["fresh"]["used"], [x["page"] for x in p["fresh"]["links"]]), (1, ["https://t.me/GeneralStaffZSU/3"]), j["log"])
-        m = next(s["media"] for s in p["shots"] if (s.get("media") or {}).get("source") == "Telegram")
+        self.assertEqual((p["fresh"]["used"], [x["page"] for x in p["fresh"]["links"]]), (3, ["https://t.me/DSNS_Test/7", "https://t.me/GeneralStaffZSU/3"]), j["log"])
+        m = next(s["media"] for s in p["shots"] if (s.get("media") or {}).get("id", "").startswith("tg-GeneralStaffZSU"))
         self.assertTrue(m["credit"].startswith("General Staff of Ukraine, "))
         self.assertIn("General Staff of Ukraine (CC BY 4.0)", (self.tmp / "video" / "projects" / pid / "description.txt").read_text())
 
+        own = [s for s in p["shots"] if (s.get("media") or {}).get("page", "").startswith("https://t.me/DSNS_Test/7")]
+        self.assertTrue(len(own) > 1 and sum(s["length"] for s in own) <= 10 and own[0]["media"]["credit"].startswith("DSNS Test, ") and "CC BY" not in own[0]["media"]["author"], j["log"])
         shown = [s for s in p["shots"] if (s.get("media") or {}).get("source") == "Відео-доказ"]  # на екрані до 10 с і лише у своїй новині
         self.assertTrue(shown and shown[0]["media"]["credit"] == "RMF24" and sum(s["length"] for s in shown) <= 10.1, j["log"])
         self.assertIn("Video", shown[0]["text"])
         self.assertEqual(len({s["ch"] for s in shown}), 1)
         # пошук ЄС: лише його власні ролики, у підписі власник і «Archivbild»
-        eu = [s["media"] for s in p["shots"] if (s.get("media") or {}).get("id", "").startswith("eu-")]
+        eu = [m for s in p["shots"] for m in [s.get("media") or {}, *s.get("options", [])] if m.get("id", "").startswith("eu-")]
         self.assertTrue(eu, j["log"])
         self.assertTrue(all(m["id"].startswith("eu-I-1-") and m["archival"] and "CC BY 4.0" in m["author"] for m in eu))
         self.assertFalse(any("Agency" in str(s.get("options")) or "P202612152" in str(s.get("options")) for s in p["shots"]))

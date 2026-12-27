@@ -15,6 +15,7 @@ ROOT = os.environ.get("VIDEO3D_TELEGRAM_ROOT", "https://t.me")
 HOURS = 36
 STEP = 5          # секунд між кадрами, з яких обирає Claude
 PER_STORY = 4     # роликів і фото на одну новину
+QUOTE = 10        # секунд з одного ролика, якщо служба не дала відкритої ліцензії
 FRAMES = 36       # кадрів на аркуші
 # proof: де власник каналу сам написав про ліцензію. Без нього канал вмикає автор, коли перевірить умови
 CHANNELS = [
@@ -124,7 +125,7 @@ class FreshMixin:
             return
         use = [c for c in self.channels() if c["on"]]
         p["fresh"] = {"used": 0, "links": []}
-        if not use:
+        if not use and not p.get("clips"):
             return self.save(p)
         self.stage("Шукаю свіжі кадри подій", 0, len(use))
         since, brain = lambda c: (datetime.fromtimestamp(p["created"], timezone.utc) - timedelta(hours=c.get("hours", HOURS))).timestamp(), self.doc_brain(p["model"])
@@ -143,17 +144,19 @@ class FreshMixin:
         self.stage("Claude звіряє свіже відео з новинами")
         self.log(f"Свіжих дописів із відео чи фото: {len(found)}.")
         found = sorted(found, key=lambda x: (all(i["photo"] for i in x["items"]), -x["at"]))[:200]
-        inside = self.inserted(p)
+        inside, picked = self.inserted(p), self.ordered(p)
         try:
             pairs = brain.same_event([(i, c["title"], " ".join(c["sentences"])) for i, c in enumerate(p["chapters"]) if c["title"]],
                                      [(n, x["channel"]["name"], f"{datetime.fromtimestamp(x['at'], timezone.utc):%d.%m %H:%M} UTC", "video" if any(not i["photo"] for i in x["items"]) else "photo", x["text"]) for n, x in enumerate(found)]) if found else []
             jobs = []
             for i, c in enumerate(p["chapters"]):
-                mine = [found[n] for x in pairs if x["story"] == i for n in dict.fromkeys(x["posts"]) if 0 <= n < len(found)]
-                items = sorted([{**it, "post": x} for x in mine for it in x["items"]], key=lambda it: it["photo"])
+                mine = picked.get(i, [])
+                have = {x["items"][0]["page"] for x in mine}
+                mine = mine + [found[n] for x in pairs if x["story"] == i for n in dict.fromkeys(x["posts"]) if 0 <= n < len(found) and found[n]["items"][0]["page"] not in have]
+                items = [it for _, it in sorted(((j, {**it, "post": x}) for x in mine for j, it in enumerate(sorted(x["items"], key=lambda it: it["photo"]))), key=lambda t: (t[0], t[1]["photo"]))]  # по черзі з кожного допису, щоб один альбом не забрав усе місце
                 p["fresh"]["links"] += [{"chapter": c["title"], "page": it["page"], "duration": it["duration"], "name": it["post"]["channel"]["name"], "text": it["post"]["text"][:140]} for it in items if not it["url"]]
                 shots = [k for k, s in enumerate(p["shots"]) if s["ch"] == i and k not in inside and "media" not in s]
-                if shots and (ready := [it for it in items if it["url"]][:PER_STORY]):
+                if shots and (ready := [it for it in items if it["url"]][:max(PER_STORY, min(12, len(shots)) if picked.get(i) else 0)]):
                     jobs.append((i, shots, ready))
             for n, job in enumerate(jobs):
                 self.stage("Ставлю свіжі кадри подій", n, len(jobs))
@@ -185,7 +188,9 @@ class FreshMixin:
                     part = src.with_suffix(".part")
                     part.write_bytes(media.http(it["url"], timeout=90, stopped=self.cancelled.is_set, patience=60))
                     it["duration"] = self.prepare(part, src) or it["duration"]
-                times = [0] if it["photo"] else [t + 1 for t in range(0, max(1, int(it["duration"]) - 4), STEP)][:16]
+                times = [0] if it["photo"] else [t + 1 for t in range(0, max(1, int(it["duration"]) - 4), STEP)]
+                room = max(2, min(16, FRAMES // len(items)))  # кожен ролик має місце на аркуші, кадри беруться з усієї його довжини
+                times = times if len(times) <= room else [times[round(i * (len(times) - 1) / (room - 1))] for i in range(room)]
                 for t in times:
                     look = src if it["photo"] else folder / f"tg-{it['key']}-{t}-look.jpg"
                     if not look.exists():
@@ -214,7 +219,7 @@ class FreshMixin:
                                       [(n, f"{'photo' if it['photo'] else f'video at {t} s'}, {it['post']['channel']['name']}: {it['post']['text'][:220]}") for n, (it, _, t, _) in enumerate(frames)], f)
         finally:
             f.unlink(missing_ok=True)
-        taken, count = set(), 0
+        taken, count, quoted = set(), 0, {}
 
         def option(n):
             it, src, t, look = frames[n]
@@ -225,9 +230,12 @@ class FreshMixin:
         for x in picks:
             k, n = x["shot"], x["frame"]
             if k in shots and 0 <= n < len(frames) and n not in taken and "media" not in p["shots"][k]:
-                s = p["shots"][k]
+                s, it = p["shots"][k], frames[n][0]
+                if it["post"]["channel"].get("quote") and not it["photo"] and quoted.get(it["key"], 0) + s["length"] > QUOTE:
+                    continue  # без відкритої ліцензії беремо з ролика лише коротку цитату
                 if self.take(p, s, option(n), x["x"], x["y"]):
                     taken.add(n)
                     count += 1
+                    quoted[it["key"]] = quoted.get(it["key"], 0) + s["length"]
                     s.update(own=True, video=not frames[n][0]["photo"], options=[option(m) for m in dict.fromkeys([n, *range(len(frames))])][:12])
         return count

@@ -9,6 +9,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import footage
 import media
 import official
 from brain import BrainError
@@ -231,6 +232,7 @@ class DocMixin:
              "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": body["format"] if body.get("format") in ("cutaway", "news") else "",
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
         if p["style"] == "news":
+            p["clips"] = footage.clean(body.get("clips"))
             num = lambda v: float(v) if isinstance(v, (int, float)) else 0
             p["proofs"] = [{"story": int(num(x.get("story"))), "id": x["id"], "source": str(x.get("source", ""))[:80], "page": str(x.get("page", ""))[:500], "start": max(0, num(x.get("start"))), "length": min(10, num(x.get("length")))}
                            for x in body.get("proofs") or [] if isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{10}", str(x.get("id")))][:15]

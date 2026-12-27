@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from brain import BrainError, list_, obj, text_
+import footage
 import proof
 from fresh import SOURCE
 from style import pace, robotic
@@ -129,7 +130,7 @@ def write(brain, stories, lang, language, seconds, date, stage, log):
     """Випуск: короткий вступ, історії по черзі, кінець. Кожна звіряється лише зі своїми фактами."""
     n, words = len(stories), round(seconds * pace(lang))
     each = round((words - 60) / n)
-    notes = ["\n".join(["- " + f for f in s["facts"]] + [f"- When: {s['when']}"] + ([f"- Disputed or attributed: {s['sides']}"] if s["sides"] else []) + press_notes(s.get("press")) + proof.note(s)) for s in stories]
+    notes = ["\n".join(["- " + f for f in s["facts"]] + [f"- When: {s['when']}"] + ([f"- Disputed or attributed: {s['sides']}"] if s["sides"] else []) + press_notes(s.get("press")) + proof.note(s) + footage.note(s)) for s in stories]
     listing = "\n\n".join(f"Story {i + 1} ({REGIONS[s['region']][1]}):\n{x}" for i, (s, x) in enumerate(zip(stories, notes)))
     writer = f"You write spoken news in {language} for a calm, precise daily world news programme. Spoken words only: no headings, brackets, links or markup."
     stage("Пишу випуск")
@@ -278,9 +279,11 @@ class NewsMixin:
             speed, date = speed_of(body), datetime.now().astimezone()
             self.compare_press(self.doc_brain(body.get("model")), chosen, datetime.now(timezone.utc))
             self.save_json("news.json", saved)
+            self.find_footage(self.doc_brain(body.get("model")), chosen, lambda: self.save_json("news.json", saved))
             s = write(self.doc_brain(body.get("model")), chosen, lang, LANGS[lang][0], max(120, min(int(body.get("seconds") or 540), 1200)) * speed, f"{date:%Y-%m-%d}", self.stage, self.log)
             s["seconds"] = round(s["seconds"] / speed)
             s["proofs"] = [{"story": n, **{k: x["proof"][k] for k in ("id", "source", "page", "start", "length")}} for n, x in enumerate(chosen) if (x.get("proof") or {}).get("match") == "yes"]
+            s["clips"] = [{"story": n, **{k: c[k] for k in ("channel", "n", "who")}} for n, x in enumerate(chosen) for c in (x.get("footage") or {}).get("clips", []) if not c["closed"]]
             self.save_json("last_script.json", s)
             return s
         self.start(None, go)
