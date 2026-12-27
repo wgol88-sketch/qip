@@ -213,5 +213,5 @@ class NewsMixin:
     def news_label(p, m):
         """Глядач має бачити, що це не зйомка самої події, а для свіжих кадрів, хто їх зняв."""
         if m and m.get("credit"):
-            return f"{SOURCE.get(p['lang'], 'Source')}: {m['credit']}"
+            return f"{LABELS.get(p['lang'], LABELS['en'])[0] if m.get('archival') else SOURCE.get(p['lang'], 'Source')}: {m['credit']}"
         return LABELS.get(p["lang"], LABELS["en"])[m["source"] in ("Pexels", "Pixabay")] if m and not m["id"].startswith("own") else ""

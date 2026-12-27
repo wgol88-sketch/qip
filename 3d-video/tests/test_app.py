@@ -270,10 +270,16 @@ class News(App):
         self.assertTrue(m["credit"].startswith("General Staff of Ukraine, "))
         self.assertIn("General Staff of Ukraine (CC BY 4.0)", (self.tmp / "video" / "projects" / pid / "description.txt").read_text())
 
+        # пошук ЄС: лише його власні ролики, у підписі власник і «Archivbild»
+        eu = [s["media"] for s in p["shots"] if (s.get("media") or {}).get("id", "").startswith("eu-")]
+        self.assertTrue(eu, j["log"])
+        self.assertTrue(all(m["id"].startswith("eu-I-1-") and m["archival"] and "CC BY 4.0" in m["author"] for m in eu))
+        self.assertFalse(any("Agency" in str(s.get("options")) or "P202612152" in str(s.get("options")) for s in p["shots"]))
+
     def test_channels(self):
         self.addCleanup(lambda: (self.tmp / "video" / "channels.json").unlink(missing_ok=True))
         on = lambda r: [c["id"] for c in r["channels"] if c["on"]]
-        self.assertEqual(on(self.call("/api/channels")), ["GeneralStaffZSU", "UA_National_Police", "ministry_of_defense_ua"], "без письмового дозволу канал вимкнений")
+        self.assertEqual(on(self.call("/api/channels")), ["eu-site", "white-house", "GeneralStaffZSU", "UA_National_Police", "ministry_of_defense_ua"], "без письмового дозволу канал вимкнений")
         for bad in ({"add": "https://t.me/mein_kanal"}, {"add": "https://example.com/x", "allowed": True}):
             with self.assertRaises(urllib.error.HTTPError):
                 self.call("/api/channels", bad)

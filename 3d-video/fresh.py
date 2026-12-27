@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import media
+import official
 from brain import BrainError
 
 ROOT = os.environ.get("VIDEO3D_TELEGRAM_ROOT", "https://t.me")
@@ -17,6 +18,8 @@ PER_STORY = 4     # роликів і фото на одну новину
 FRAMES = 36       # кадрів на аркуші
 # proof: де власник каналу сам написав про ліцензію. Без нього канал вмикає автор, коли перевірить умови
 CHANNELS = [
+    {"id": "eu-site", "name": "Відео Єврокомісії", "credit": "© European Union", "author": "© European Union (CC BY 4.0)", "site": "https://audiovisual.ec.europa.eu/en/media/video", "search": "europe", "proof": "https://audiovisual.ec.europa.eu/en/conditions-of-use", "hours": 48},
+    {"id": "white-house", "name": "Фото Білого дому", "credit": "The White House", "author": "The White House (public domain)", "site": "https://www.whitehouse.gov/gallery/", "search": "whitehouse", "proof": "https://www.whitehouse.gov/copyright/", "free": "без авторського права", "hours": 96},
     {"id": "GeneralStaffZSU", "name": "Генштаб ЗСУ", "credit": "General Staff of Ukraine", "proof": "https://t.me/GeneralStaffZSU"},
     {"id": "UA_National_Police", "name": "Нацполіція України", "credit": "National Police of Ukraine", "proof": "https://t.me/UA_National_Police"},
     {"id": "ministry_of_defense_ua", "name": "Міноборони України", "credit": "Ministry of Defence of Ukraine", "proof": "https://mod.gov.ua/"},
@@ -96,7 +99,7 @@ class FreshMixin:
             saved = json.loads((VIDEO_DIR / "channels.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        out = [{**c, "on": c["id"] in saved["on"] if "on" in saved else "proof" in c} for c in CHANNELS]
+        out = [{**c, "on": c["id"] in saved["on"] if "on" in saved and (not c.get("site") or c["id"] in saved.get("seen", [])) else "proof" in c} for c in CHANNELS]
         return out + [{"id": i, "name": "@" + i, "credit": "@" + i, "own": True, "on": i in saved.get("on", [])} for i in saved.get("own", [])]
 
     def save_channels(self, body):
@@ -112,7 +115,7 @@ class FreshMixin:
                 raise VideoError("Підтвердьте, що власник каналу дозволив брати його відео.")
             own += [new] if new.lower() not in {c["id"].lower() for c in have} else []
             on.add(new)
-        self.save_json("channels.json", {"on": [c for c in [x["id"] for x in CHANNELS] + own if c in on], "own": own})
+        self.save_json("channels.json", {"on": [c for c in [x["id"] for x in CHANNELS] + own if c in on], "own": own, "seen": [c["id"] for c in CHANNELS]})
         return {"channels": self.channels()}
 
     def fresh(self, p):
@@ -123,20 +126,22 @@ class FreshMixin:
         p["fresh"] = {"used": 0, "links": []}
         if not use:
             return self.save(p)
-        self.stage("Шукаю свіже відео в Telegram", 0, len(use))
-        since, brain = (datetime.fromtimestamp(p["created"], timezone.utc) - timedelta(hours=HOURS)).timestamp(), self.doc_brain(p["model"])
+        self.stage("Шукаю свіжі кадри подій", 0, len(use))
+        since, brain = lambda c: (datetime.fromtimestamp(p["created"], timezone.utc) - timedelta(hours=c.get("hours", HOURS))).timestamp(), self.doc_brain(p["model"])
+        get = lambda u, h=None: media.http(u, h, 25, self.cancelled.is_set, 40)
 
         def one(c):
             try:
-                return [{**x, "channel": c} for x in channel_posts(c["id"], since, self.cancelled.is_set)]
+                got = {"eu-site": official.eu_posts, "white-house": official.wh_posts}[c["id"]](since(c), get) if c.get("site") else channel_posts(c["id"], since(c), self.cancelled.is_set)
+                return [{**x, "channel": c} for x in got]
             except Exception as e:
                 if not self.cancelled.is_set():
-                    self.log(f"⚠️ {c['name']}: Telegram не відповів ({str(e)[:80] or type(e).__name__}).")
+                    self.log(f"⚠️ {c['name']}: сайт не відповів ({str(e)[:80] or type(e).__name__}).")
                 return []
         with ThreadPoolExecutor(3) as pool:
             found = [x for xs in pool.map(one, use) for x in xs]
         self.stage("Claude звіряє свіже відео з новинами")
-        self.log(f"Telegram: дописів із відео чи фото за {HOURS} годин {len(found)}.")
+        self.log(f"Свіжих дописів із відео чи фото: {len(found)}.")
         found = sorted(found, key=lambda x: (all(i["photo"] for i in x["items"]), -x["at"]))[:200]
         inside = self.inserted(p)
         try:
@@ -163,6 +168,7 @@ class FreshMixin:
 
     def place(self, p, brain, chapter, shots, items):
         """Завантажує матеріали однієї новини, показує Claude кадри й ріже вибрані уривки."""
+        get = lambda u, h=None: media.http(u, h, 40, self.cancelled.is_set, 60)
         from PIL import Image, ImageDraw, ImageOps
         from studio import ffmpeg
         folder = self.dir(p["id"]) / "media"
@@ -171,6 +177,10 @@ class FreshMixin:
         for it in items:
             src = folder / f"tg-{it['key']}{'.jpg' if it['photo'] else '.src.mp4'}"
             try:
+                if it.get("parts"):  # ролик ЄС лишається на їхньому сервері, береться тільки кадр
+                    for t in official.moments(it["duration"], 8):
+                        frames.append((it, it["files"], t, official.frame(it, t + 1, folder / f"tg-{it['key']}-{t}-look.jpg", get)))
+                    continue
                 if not src.exists():
                     part = src.with_suffix(".part")
                     part.write_bytes(media.http(it["url"], timeout=90, stopped=self.cancelled.is_set, patience=60))
@@ -209,9 +219,9 @@ class FreshMixin:
         def option(n):
             it, src, t, look = frames[n]
             c, day = it["post"]["channel"], time.strftime("%d.%m.%Y", time.localtime(it["post"]["at"]))
-            free = " (CC BY 4.0)" if "proof" in c else ""
-            return {"id": f"tg-{it['key']}" + ("" if it["photo"] else f"-{t}"), "photo": it["photo"], "duration": 0 if it["photo"] else STEP + 1, **({} if it["photo"] else {"start": t}), "source": "Telegram", "author": c["credit"] + free, "page": it["page"],
-                    "name": it["post"]["text"][:140], "thumb": f"/api/file?id={p['id']}&name=media/{look.name}", "files": [(1280, 720, str(src))], "credit": f"{c['credit']}, {day}"}
+            author = c.get("author") or c["credit"] + (" (CC BY 4.0)" if "proof" in c else "")
+            return {"id": f"tg-{it['key']}" + ("" if it["photo"] else f"-{t}"), "photo": it["photo"], "duration": 0 if it["photo"] else STEP + 1, **({} if it["photo"] else {"start": t}), **({"parts": True} if it.get("parts") else {}), "source": c["name"] if c.get("site") else "Telegram", "author": author, "page": it["page"],
+                    "name": it["post"]["text"][:140], "thumb": f"/api/file?id={p['id']}&name=media/{look.name}", "files": src if it.get("parts") else [(1280, 720, str(src))], "credit": f"{c['credit']}, {day}"}
         for x in picks:
             k, n = x["shot"], x["frame"]
             if k in shots and 0 <= n < len(frames) and n not in taken and "media" not in p["shots"][k]:

@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import media
+import official
 from brain import BrainError
 from docbrain import DocBrain
 from render import ENCODE
@@ -109,6 +110,11 @@ class DocMixin:
     def config_file(self):
         from studio import VIDEO_DIR
         return VIDEO_DIR / "config.json"
+
+    def sources(self, p):
+        """Ключі стоків, а для новин ще й увімкнені офіційні сайти."""
+        on = [c["search"] for c in self.channels() if c["on"] and c.get("search")] if p.get("style") == "news" else []
+        return {**self.keys(), **({"official": on} if on else {})}
 
     def keys(self):
         """Власні ключі, а якщо їх немає, то збережені в програмі «Відео з тексту»."""
@@ -571,7 +577,7 @@ class DocMixin:
 
     def find(self, p, batch, brain, spare, library=None):
         """Два кола пошуку; Claude дивиться на кандидатів і лишає тільки доречні."""
-        keys, portrait = self.keys(), p["aspect"] == "9:16"
+        keys, portrait = self.sources(p), p["aspect"] == "9:16"
         used = self.refused(p) | {s["media"]["id"] for s in p["shots"] if s.get("media")}
         look, queries = list(batch), {k: p["shots"][k].get("queries", []) for k in batch}
         def first(k):
@@ -629,6 +635,11 @@ class DocMixin:
         def thumb(it):
             f = small / (re.sub(r"[^\w-]", "", it["id"]) + ".jpg")
             try:
+                if it.get("parts"):
+                    look = self.dir(p["id"]) / "media" / f"{it['id']}-look.jpg"
+                    official.frame(it, it["start"] + 1, look, lambda u, h=None: media.http(u, h, 20, self.cancelled.is_set, 25))
+                    it["thumb"] = f"/api/file?id={p['id']}&name=media/{look.name}"
+                    return ImageOps.contain(Image.open(look).convert("RGB"), (w - 6, h - 6))
                 if not f.exists():
                     f.write_bytes(media.http(it["thumb"], timeout=15, stopped=self.cancelled.is_set, patience=25))
                 return ImageOps.contain(Image.open(f).convert("RGB"), (w - 6, h - 6))
@@ -676,7 +687,14 @@ class DocMixin:
                 tmp = f.with_suffix(".part")
                 if "start" in it:  # уривок довгого фільму: завантажується тільки він
                     from studio import ffmpeg
-                    ffmpeg("-ss", it["start"], "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp)
+                    at, piece = it["start"], None
+                    if it.get("parts"):
+                        url, at = official.part(url, at, it["duration"], f.parent, lambda u, h=None: media.http(u, h, 60, self.cancelled.is_set, 75))
+                        piece = url
+                    try:
+                        ffmpeg("-ss", at, "-i", url, "-t", it["duration"], "-an", "-c:v", "libx264", "-crf", 18, "-preset", "veryfast", "-pix_fmt", "yuv420p", "-f", "mp4", tmp)
+                    finally:
+                        piece and piece.unlink(missing_ok=True)
                 else:
                     tmp.write_bytes(media.http(url, timeout=60, stopped=self.cancelled.is_set, patience=75))
                 length = self.prepare(tmp, f)
@@ -688,7 +706,7 @@ class DocMixin:
             self.log(f"⚠️ Не вдалося завантажити {it['id']}: {str(e)[:100]}")
             return False
         s["media"] = {"id": it["id"], "file": f.name, "photo": it["photo"], "duration": it.get("duration") or length, "x": min(1, max(0, x)), "y": min(1, max(0, y)),
-                      "source": it["source"], "author": it["author"], "page": it["page"], **({"credit": it["credit"]} if it.get("credit") else {})}
+                      "source": it["source"], "author": it["author"], "page": it["page"], **{k: it[k] for k in ("credit", "archival") if it.get(k)}}
         s.pop("weak", None)
         return True
 
@@ -830,7 +848,7 @@ class DocMixin:
             batch, used = [k for k in todo[at:at + ROWS] if not shots[k].get("own")], self.refused(p) | {s["media"]["id"] for s in shots if s.get("media")}
             want = {k: p["moving"][str(k)] for k in batch}
             with ThreadPoolExecutor(4) as pool:
-                got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True, library, self.offered), batch)))
+                got = dict(zip(batch, pool.map(lambda k: media.search(want[k]["queries"], True, self.sources(p), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, True, library, self.offered), batch)))
             seen = {**p, "shots": [{**s, **want.get(k, {})} for k, s in enumerate(shots)]}
             rows = {r["row"]: r for r in self.look_at(seen, got, brain)}
             for k in batch:
@@ -866,7 +884,7 @@ class DocMixin:
                 q = str(body.get("query") or "").strip()[:120]
                 if not q:
                     raise VideoError("Напишіть, що шукати.")
-                s["options"] = media.search([q], bool(body.get("video")), self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12, (), p.get("footage", False) and bool(body.get("video")), None, None, 60)
+                s["options"] = media.search([q], bool(body.get("video")), self.sources(p), self.log, self.cancelled.is_set, p["aspect"] == "9:16", 12, (), p.get("footage", False) and bool(body.get("video")), None, None, 60)
                 if not s["options"]:
                     raise VideoError("Нічого не знайдено. Спробуйте інші слова англійською.")
             elif act == "upload":

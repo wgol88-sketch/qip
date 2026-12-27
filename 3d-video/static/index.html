@@ -136,8 +136,8 @@
   <div class="moods" id="nRegions"></div>
   <div><label class="t" for="nSecs">Тривалість випуску</label><select id="nSecs"><option value="300">5 хвилин</option><option value="480">8 хвилин</option><option value="600">10 хвилин</option><option value="900">15 хвилин</option></select></div>
   <div class="row"><button class="btn" id="nFind">Зібрати новини</button><button class="ghost" id="nLast">Останній список</button><button class="ghost" data-close>Закрити</button></div>
-  <details id="nFresh"><summary>Свіже відео з Telegram</summary>
-    <p class="hint">З увімкнених каналів програма бере відео й фото саме цих подій за останні 36 годин і підписує джерело на кадрі. Перші канали самі дозволили брати їхні матеріали. Решту вмикайте, коли перевірите умови на їхньому сайті.</p>
+  <details id="nFresh"><summary>Звідки брати свіжі кадри</summary>
+    <p class="hint">З увімкнених джерел програма бере відео й фото саме цих подій за останні 36 годин і підписує джерело на кадрі. Перші в списку самі дозволили брати їхні матеріали. На сайтах Єврокомісії та Білого дому програма ще й шукає кадри до тексту випуску. Решту вмикайте, коли перевірите умови на їхньому сайті.</p>
     <div id="nChannels"></div>
     <div class="row" style="margin-top:10px"><input type="text" id="nChan" aria-label="Посилання на канал" placeholder="https://t.me/назва"><button class="ghost" id="nAdd" style="flex:none">Додати канал</button></div>
     <label class="check" style="margin-top:8px"><input type="checkbox" id="nAllowed"> Власник каналу дозволив брати його відео</label>
@@ -460,7 +460,7 @@ function showNews(r) {
 }
 function drawChannels(list) {
   const safe = u => /^https?:/.test(u || "") ? esc(u) : "#";
-  $("nChannels").innerHTML = list.map(c => `<div class="listen"><label class="check" style="flex:1"><input type="checkbox" data-chan="${esc(c.id)}" ${c.on ? "checked" : ""}><span><a href="https://t.me/${esc(c.id)}" target="_blank" rel="noreferrer">${esc(c.name)}</a><span class="hint">${c.proof ? `дозволено: CC BY 4.0, <a href="${safe(c.proof)}" target="_blank" rel="noreferrer">де це написано</a>` : c.own ? "доданий вами" : `<a href="${safe(c.terms)}" target="_blank" rel="noreferrer">перевірте умови</a>`}</span></span></label>${c.own ? `<button class="ghost" data-chandel="${esc(c.id)}">Прибрати</button>` : ""}</div>`).join("");
+  $("nChannels").innerHTML = list.map(c => `<div class="listen"><label class="check" style="flex:1"><input type="checkbox" data-chan="${esc(c.id)}" ${c.on ? "checked" : ""}><span><a href="${c.site ? safe(c.site) : "https://t.me/" + esc(c.id)}" target="_blank" rel="noreferrer">${esc(c.name)}</a><span class="hint">${c.proof ? `дозволено: ${esc(c.free || "CC BY 4.0")}, <a href="${safe(c.proof)}" target="_blank" rel="noreferrer">де це написано</a>` : c.own ? "доданий вами" : `<a href="${safe(c.terms)}" target="_blank" rel="noreferrer">перевірте умови</a>`}</span></span></label>${c.own ? `<button class="ghost" data-chandel="${esc(c.id)}">Прибрати</button>` : ""}</div>`).join("");
   document.querySelectorAll("[data-chan]").forEach(b => b.onchange = () => saveChannels({ on:[...document.querySelectorAll("[data-chan]:checked")].map(x => x.dataset.chan) }));
   document.querySelectorAll("[data-chandel]").forEach(b => b.onclick = () => saveChannels({ remove:[b.dataset.chandel] }));
 }

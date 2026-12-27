@@ -88,7 +88,7 @@ elif text.startswith("News desk"):
     out = {"stories": [S(0, ["dw.com", "bbc.co.uk"]), S(1, ["dw.com", "amp.dw.com"]), S(2, ["dw.com", "rt.com"]), S(3, ["dw.com", "bbc.co.uk"], day - datetime.timedelta(days=5)), S(0, ["dw.com", "invented.example"])]}
 elif text.startswith("Match posts with news stories"):
     count("match posts"); assert "Alt" not in text and "Weitergeleitet" not in text and "Post 0 [" in text
-    out = {"stories": [{"story": 1, "posts": [0, 0, 77]}, {"story": 99, "posts": [0]}]}
+    out = {"stories": [{"story": 1, "posts": [int(n) for n, x in re.findall(r"^Post (\d+) \[([^,\]]*)", text, re.M) if "Генштаб" in x] * 2 + [77]}, {"story": 99, "posts": [0]}]}
 elif text.startswith("The image shows numbered frames of official footage"):
     ks = [int(k) for k in re.findall(r"^Shot (\d+):", text, re.M)]
     out = {"picks": [{"shot": ks[0], "frame": 0, "x": .5, "y": .5}, {"shot": ks[0], "frame": 1, "x": .5, "y": .5}, {"shot": 9999, "frame": 2, "x": .5, "y": .5}, {"shot": ks[-1], "frame": 0, "x": .5, "y": .5}]}
@@ -233,6 +233,16 @@ class Media(BaseHTTPRequestHandler):
             else:
                 names = []
             data, kind = json.dumps({"query": {"pages": pages, "allcategories": names}} if n > 2 else {"error": {"code": "cirrussearch-too-busy-error"}}).encode(), "application/json"
+        elif self.path.startswith("/media/search"):
+            data, kind = json.dumps({"items": self.europe(base)}).encode(), "application/json"
+        elif self.path.startswith("/eu/"):
+            data, kind = (Path(self.root) / self.path.split("/")[-1]).read_bytes(), "video/mp4"
+            if r := self.headers.get("Range"):
+                a, b = map(int, r[6:].split("-"))
+                data = data[a:b + 1]
+        elif self.path.startswith("/gallery/"):
+            img = lambda n, by: f'<img src="{base}/wp-content/uploads/2026/12/P20261215{n}.jpg?w=9" alt="President at the summit ({by} by A B)" />'
+            data, kind = f'<li data-wp-key="1" class="wp-block-post x"><a href="{base}/gallery/summit/"></a>{img(1, "Official White House Photo")}{img(2, "Agency Photo")}<h2 class="wp-block-post-title">Summit</h2></li>'.encode(), "text/html"
         elif self.path.startswith("/s/"):
             data, kind = self.telegram(self.path[3:].split("?")[0], base).encode(), "text/html"
         elif self.path.startswith("/advancedsearch.php"):
@@ -257,7 +267,7 @@ class Media(BaseHTTPRequestHandler):
         else:
             from PIL import Image, ImageDraw
             import io
-            k = int(self.path.split("/")[-1][:-4].replace("f_", ""))
+            k = int(self.path.split("?")[0].split("/")[-1][:-4].replace("f_", "").replace("P", ""))
             im = Image.new("RGB", (1500, 1000 if k % 2 else 2400), ((k * 53) % 200, (k * 97) % 200, 120))
             ImageDraw.Draw(im).ellipse((300, 250, 600, 550), fill="white")
             b = io.BytesIO()
@@ -269,6 +279,14 @@ class Media(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+
+    @staticmethod
+    def europe(base):
+        """Перший ролик належить ЄС, другий телеканалу, третій з обмеженням."""
+        t = lambda x: [{"language": "EN", "content": x}]
+        film = lambda n, owner="European Union", scopes=(): {"reference": f"I-{n}", "titles": t(f"<p>Summit {n}</p>"), "summaries": [], "genres": [{"titles": t("News")}], "copyright": {"holders": t(owner), "scopes": list(scopes)}, "isDownloadable": True,
+            "embargo": " ", "startDateTime": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 7200)), "duration": 20, "thumbnailUrl": f"{base}/f/{n}.jpg", "solrVideoFiles": [{"type": "H264_480", "language": "INT", "url": f"{base}/eu/v480.mp4?x=1"}]}
+        return [film(1), film(2, "Telewizja Polska (TVP)"), film(3, scopes=["Nur"])]
 
     @staticmethod
     def telegram(channel, base):
@@ -286,10 +304,11 @@ def make_media(folder, ffmpeg):
     Media.root = folder
     subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x480:r=25:d=2", "-c:v", "libvpx", "-b:v", "1M", str(Path(folder) / "v.webm")], check=True)
     subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=5:d=100", "-pix_fmt", "yuv420p", str(Path(folder) / "f.mp4")], check=True)
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=854x480:r=25:d=20", "-pix_fmt", "yuv420p", "-g", "50", "-f", "hls", "-hls_time", "6", "-hls_segment_type", "fmp4", "-hls_flags", "single_file", "-hls_playlist_type", "vod", str(Path(folder) / "v480.m3u8")], check=True)
     s = ThreadingHTTPServer(("127.0.0.1", 0), Media)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     root = f"http://127.0.0.1:{s.server_address[1]}"
-    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_ARCHIVE_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root, "VIDEO3D_TELEGRAM_ROOT": root}
+    return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_ARCHIVE_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root, "VIDEO3D_TELEGRAM_ROOT": root, "VIDEO3D_EU_API": root, "VIDEO3D_WH_ROOT": root}
 
 
 def make_claude(folder):

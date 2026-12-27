@@ -281,6 +281,9 @@ def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), 
     offered = {} if offered is None else offered
     sources = [(archive, None)] if library else [(commons, None), (archive, None)]
     sources = sources + [(f, keys[k]) for f, k in ((pexels, "pexels_key"), (pixabay, "pixabay_key")) if keys.get(k)]
+    if keys.get("official"):  # новини: замість старої кінохроніки сайти ЄС і Білого дому
+        import official
+        sources = [(getattr(official, n), None) for n in keys["official"]] + [x for x in sources if x[0] is not archive]
     found, seen, answered = [], set(used), 0
     for q in queries:
         for kind in ([True] if only else [True, False] if video else [False, True]):
@@ -297,7 +300,7 @@ def search(queries, video, keys, log, stopped, portrait=False, most=8, used=(), 
                 except MediaError:
                     raise
                 except Exception as e:
-                    code, name = getattr(e, "code", None), {"commons": "Wikimedia", "archive": "Internet Archive"}.get(fn.__name__, fn.__name__.title())
+                    code, name = getattr(e, "code", None), {"commons": "Wikimedia", "archive": "Internet Archive", "europe": "Сайт Єврокомісії", "whitehouse": "Сайт Білого дому"}.get(fn.__name__, fn.__name__.title())
                     if code in (400, 401, 403) and key:
                         log(f"⚠️ {name}: перевірте ключ")
                         continue

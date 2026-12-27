@@ -164,7 +164,7 @@ class ChatMixin:
             def search(k):
                 kind = want[k]["kind"]
                 only = kind == "video" or kind == "any" and p.get("footage", False)
-                found = media.search(queries[k], kind == "video" or only, self.keys(), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, only)
+                found = media.search(queries[k], kind == "video" or only, self.sources(p), self.log, self.cancelled.is_set, p["aspect"] == "9:16", COLS, used, only)
                 return [x for x in found if kind != "photo" or x["photo"]]
             got = {k: search(k) for k in look}
             seen = {**p, "shots": [{**s, "show": want[k]["show"]} if k in want else s for k, s in enumerate(shots)]}
