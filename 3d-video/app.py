@@ -197,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.more_video(body.get("id"))
         if path == "/api/chat":
             return studio.say(body)
+        if path == "/api/revoice":
+            return studio.revoice(body)
         if path == "/api/translate":
             return studio.translate(body)
         if path == "/api/shot":

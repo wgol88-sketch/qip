@@ -378,6 +378,54 @@ class News(App):
 class Documentary(App):
     PORT = 8767
 
+    def test_revoice(self):
+        """Сумнівне речення перезаписується окремо: решта звуку, кадрів і відео лишається тією самою."""
+        import numpy as np
+        from tts_worker import RATE, read_wav
+        text = "# One\nThe wing of this aircraft is unusually strong and very long. Vier Holme sind es. The crew walks along the deck toward the machine.\n\n# Two\nThe engine starts and the propeller begins to turn slowly."
+        pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "V", "lang": "en", "voice": "preset:Ryan", "visuals": "", "insert3d": ""})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        d = self.tmp / "video" / "projects" / pid
+        view = lambda: self.call("/api/project?id=" + pid)
+        a, old, segs = view(), read_wav(d / "voice.wav")[0], {f.name for f in (d / "segs").iterdir()}
+        bad = [x for x in a["voice"] if x["doubt"]]
+        self.assertEqual([x["text"] for x in bad], ["Vier Holme sind es."])
+        x = bad[0]
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/revoice", {"id": pid, "ch": x["ch"], "n": x["n"], "old": "інше", "text": "x"})
+        new = "There are four spars in total inside of it."
+        self.call("/api/revoice", {"id": pid, "ch": x["ch"], "n": x["n"], "old": x["text"], "text": new})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        b, now = view(), read_wav(d / "voice.wav")[0]
+        self.assertEqual(([y["text"] for y in b["voice"]][x["n"]], any(y["doubt"] or y["waits"] for y in b["voice"]), b["dirty"]), (new, False, True))
+        self.assertIn(new, b["text"])
+        self.assertAlmostEqual(len(now) / RATE, b["duration"], delta=.01)
+        self.assertEqual(len(a["shots"]), len(b["shots"]))
+        self.assertIn(new.split()[-1], " ".join(s["text"] for s in b["shots"]))
+        self.assertNotIn("Holme", " ".join(s["text"] for s in b["shots"]))
+        shift = b["duration"] - a["duration"]
+        self.assertAlmostEqual(shift * 30, round(shift * 30), delta=.05)
+        self.assertAlmostEqual(b["shots"][-1]["start"] - a["shots"][-1]["start"], shift, delta=.003)
+        tail = int(RATE * 2)
+        self.assertTrue(np.allclose(old[-tail:], now[-tail:], atol=1e-4), "решта озвучки не змінилася")
+        self.assertTrue(np.allclose(old[:int(x["s"] * RATE) - RATE // 5], now[:int(x["s"] * RATE) - RATE // 5], atol=1e-4))
+        # друге виправлення надходить, поки йде монтаж: стає в чергу й потрапляє в те саме відео
+        y = b["voice"][-1]
+        self.call("/api/resume", {"id": pid})
+        self.assertTrue(self.call("/api/revoice", {"id": pid, "ch": y["ch"], "n": y["n"], "old": y["text"], "text": "Now the engine starts and the big propeller begins to turn slowly."})["waits"])
+        j = self.wait()
+        b = view()
+        self.assertEqual((b["voice"][-1]["text"][:3], b["dirty"], any(z["waits"] for z in b["voice"])), ("Now", False, False), j["log"])
+        self.assertEqual(j["error"], "", j["log"])
+        self.assertGreaterEqual(len(segs & {f.name for f in (d / "segs").iterdir()}), 1, "інші кадри не перемальовано")
+        import shutil
+        keep = Path(os.environ.get("KEEP_DOC") or "/nonexistent")
+        if keep.is_dir():
+            shutil.copytree(self.tmp / "video", keep / "video", dirs_exist_ok=True)
+        self.assertAlmostEqual(float(self.probe(d / "video.mp4", "format=duration")[-1]), b["duration"], delta=.1)
+
     def test_reel(self):
         """Спершу плівка: каталог кадрів, текст під нього, ці ж моменти у відео. І переклад виділеного."""
         ask = {"mode": "doc", "topic": "Scrapping a liberty", "lang": "de", "format": "case", "seconds": 300, "reel": True}

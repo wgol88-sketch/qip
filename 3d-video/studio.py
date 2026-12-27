@@ -20,6 +20,7 @@ from news import NewsMixin
 from proof import ProofMixin
 from footage import FootageMixin
 from publish import PublishMixin
+from revoice import RevoiceMixin
 from sound import write_bed
 from tts_worker import RATE, louder, read_wav, shape, take_key, write_wav
 from voices import PASSAGE, cast, engine, live, speaks
@@ -155,7 +156,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
@@ -164,6 +165,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
         self.proc, self.pool = None, []
+        self.fixes, self.fix_lock = {}, threading.RLock()
 
     def brain(self, model):
         return Brain(model, self.log, self.cancelled.is_set, VIDEO_DIR / "tmp" / "claude")
@@ -796,4 +798,4 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
     def file(self, pid, name):
         """Лише готові файли всередині папки проєкту."""
         f = self.dir(pid) / ("media" if name.startswith("media/") else "") / Path(name).name
-        return f if f.suffix.lower() in (".mp4", ".webm", ".jpg", ".srt", ".txt") and f.is_file() else None
+        return f if (f.suffix.lower() in (".mp4", ".webm", ".jpg", ".srt", ".txt") or f.name == "voice.wav") and f.is_file() else None

@@ -1030,5 +1030,6 @@ class DocMixin:
                 for n, k in enumerate(range(q["from"], q["to"] + 1)):
                     out["shots"][k]["still"] = stills[n] if n < len(stills) else None
                 out["shots"][q["from"]]["undo"] = (d / "scene-before.js").exists()
+        out["voice"], out["voiced"] = self.lines(p) if p.get("shots") else [], p.get("voiced", 0)
         out["fresh"], out["seo"] = p.get("fresh"), self.view_seo(p)
         return out

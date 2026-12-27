@@ -51,6 +51,7 @@
   .covers { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap:16px; } .covers img { width:100%; border-radius:8px; display:block; cursor:zoom-in; aspect-ratio:var(--ar); object-fit:cover; background:#000; } .covers > div { display:grid; gap:8px; align-content:start; } .uk { font-size:14px; line-height:1.45; color:#ffc98a; } .covers .line { justify-content:flex-start; flex-wrap:wrap; }
   .script .body p { margin:0 0 12px; } .body p + .trans { margin-top:-6px; } .trans { margin:2px 0 14px; padding-left:12px; border-left:2px solid #6b5230; } .pick { display:flex; gap:10px; align-items:flex-start; } .pick .ghost { flex:none; } .line2 { display:flex; justify-content:space-between; align-items:end; gap:10px; margin-bottom:6px; }
   #bubble { position:fixed; z-index:20; max-width:min(460px, calc(100vw - 16px)); max-height:60vh; overflow:auto; background:#24262c; border:1px solid #4a4d55; border-radius:10px; padding:8px; box-shadow:0 10px 30px rgba(0,0,0,.5); } #bubble[hidden], #reelBox[hidden] { display:none; } #bubble .uk { padding:4px 6px 10px; white-space:pre-wrap; font-size:15px; } #bubble button { margin-right:6px; }
+  .alarm { border-color:#b8862b; } #fList { max-height:56vh; overflow:auto; display:grid; gap:12px; } .fix { display:flex; gap:10px; align-items:flex-start; } .fix > div { flex:1; min-width:0; } .fix .play { width:44px; flex:none; } .fix textarea { width:100%; } .line3 { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:4px; } .line3 .hint { flex:1; min-width:160px; }
   hr { border:0; border-top:1px solid var(--line); width:100%; margin:2px 0; }
   a { color:var(--accent); }
   .projects { display:flex; flex-direction:column; gap:4px; }
@@ -179,6 +180,15 @@
   <div id="yList"></div>
   <div class="row"><button class="ghost" id="yAll">Озвучити все</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint" id="yMsg" role="status"></div>
+</div></div>
+
+<div class="modal" id="mFix"><div class="box" style="width:680px">
+  <h2>Голос у цьому відео</h2>
+  <div class="hint">Послухайте речення. Якщо воно звучить погано, виправте текст або просто перезапишіть. Кадри лишаться на місці.</div>
+  <div id="fList"></div>
+  <label class="check"><input type="checkbox" id="fAll"> Показати всі речення</label>
+  <div class="row"><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint" id="fMsg" role="status"></div>
 </div></div>
 
 <div class="modal" id="mVoice"><div class="box">
@@ -335,6 +345,7 @@ function renderDoc() {
     ${!polling && p.ready && p.shots.some(s => !s.insert && !s.map && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">Claude звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
+    ${p.voice?.length ? `<button class="ghost ${doubts(p) ? "alarm" : ""}" id="openFix">${doubts(p) ? `Перевірити голос: сумнівних речень ${doubts(p)}` : "Послухати й виправити голос"}</button>` : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${p.fresh?.links?.length ? `<details class="script"><summary>Ще свіжі ролики до цих новин: ${p.fresh.links.length}</summary><p class="hint">Telegram віддає їх лише в застосунку. Відкрийте, збережіть і поставте в кадр через «Замінити».</p><ul>${p.fresh.links.map(x => `<li><b>${esc(x.chapter)}</b>: <a href="${/^https:/.test(x.page) ? esc(x.page) : "#"}" target="_blank" rel="noreferrer">${esc(x.name)}, ${clock(x.duration)}</a> <span class="hint">${esc(x.text)}</span></li>`).join("")}</ul></details>` : ""}${youtube(p)}
     ${p.chapters.map((c, n) => { const list = p.shots.map((s, i) => [s, i]).filter(([s]) => s.ch === n); return `${c.title ? `<h3 class="chap">${c.start != null ? `<span>${clock(c.start)}</span>` : ""}${esc(c.title)}</h3>` : '<div style="height:14px"></div>'}
       <div class="scenes">${list.map(([s, i]) => `<div class="scene ${s.weak ? "weak" : ""}"><button class="num" data-num="${i + 1}" title="Додати кадр ${i + 1} в чат">${i + 1}</button>${pic(s)}<div class="b"><p>${esc(s.text)}</p><span class="hint">${clock(s.start)}${s.insert ? ' · <span class="tag">3D</span>' : ""}${s.graphic ? " · " + names[s.graphic] : ""}${s.weak ? " · <b>перевірте фото</b>" : ""}</span>
@@ -348,11 +359,34 @@ function renderDoc() {
   if ($("rematch")) $("rematch").onclick = async () => { if (await ready()) run(() => api("rematch", { id:p.id })); };
   if ($("moreVideo")) $("moreVideo").onclick = async () => { if (await ready()) run(() => api("more-video", { id:p.id })); };
   document.querySelectorAll("[data-shot]").forEach(b => b.onclick = () => showShot(+b.dataset.shot, true));
+  if ($("openFix")) $("openFix").onclick = () => { $("fAll").checked = !doubts(p); drafts.clear(); $("fMsg").textContent = ""; $("mFix").classList.add("on"); drawFix(); };
+  if ($("mFix").classList.contains("on")) drawFix();
   if ($("mShot").classList.contains("on") && p.shots[shotAt]) showShot(shotAt);
   document.querySelectorAll("[data-num]").forEach(b => b.onclick = () => addNumber(b.dataset.num));
   const film = document.querySelector(".result video"), at = $("nowShot");
   if (film && at) film.ontimeupdate = () => { const n = p.shots.filter(s => s.start <= film.currentTime + .02).length || 1; if (at.dataset.num != n) { at.dataset.num = n; at.textContent = `На екрані кадр ${n}`; } };
 }
+// --- голос готового відео по реченнях
+const doubts = p => p.voice.filter(x => x.doubt).length, drafts = new Map(), voice = new Audio(); let voiceAt = "", voiceEnd = 0, sent = new Set();
+const lineKey = x => x.ch + "-" + x.n;
+voice.ontimeupdate = () => { if (voice.currentTime >= voiceEnd) voice.pause(); }; voice.onpause = () => { voiceAt = ""; markFix(); };
+const markFix = () => $("fList").querySelectorAll("[data-fplay]").forEach(b => b.textContent = b.dataset.fplay === voiceAt ? "■" : "▶");
+async function playLine(x) {
+  if (voiceAt === lineKey(x)) return voice.pause(); voice.pause(); const src = `/api/file?id=${project.id}&name=voice.wav&v=${project.voiced}`;
+  try { if (!voice.src.endsWith(src)) { voice.src = src; await new Promise((ok, no) => { voice.onloadedmetadata = ok; voice.onerror = () => no(new Error("Озвучка не відкрилася.")); }); } voice.currentTime = Math.max(0, x.s - .12); voiceEnd = x.e + .2; await voice.play(); voiceAt = lineKey(x); markFix(); } catch (e) { $("fMsg").textContent = e.message; }
+}
+function drawFix() {
+  if (document.activeElement?.closest?.("#fList") && document.activeElement.tagName === "TEXTAREA") return;
+  const all = project?.voice || [], list = all.filter(x => $("fAll").checked || x.doubt || sent.has(lineKey(x))), top = $("fList").scrollTop;
+  $("fList").innerHTML = list.map(x => { const key = lineKey(x); return `<div class="fix"><button class="ghost play" data-fplay="${key}" aria-label="Слухати або зупинити речення">▶</button><div><textarea rows="2" data-ftext="${key}">${esc(drafts.get(key) ?? x.text)}</textarea>
+    <div class="line3"><span class="hint">${x.waits ? "У черзі: перезапишеться після поточного кроку" : x.doubt ? `Збіг із текстом ${Math.round(x.score * 100)}%` : sent.has(key) ? "✓ Готово, послухайте" : ""}</span><button class="link" data-fuk="${key}">Переклад</button>${x.doubt ? `<button class="ghost" data-fok="${key}">Звучить добре</button>` : ""}<button class="ghost" data-fgo="${key}" ${x.waits ? "disabled" : ""}>Перезаписати</button></div></div></div>`; }).join("") || '<p class="hint">Сумнівних речень немає.</p>';
+  $("fList").scrollTop = top; const of = k => all.find(x => lineKey(x) === k), text = k => $("fList").querySelector(`[data-ftext="${k}"]`).value.trim(), on = (name, fn) => $("fList").querySelectorAll(`[data-${name}]`).forEach(b => b.onclick = () => fn(b.dataset[name], b));
+  on("fplay", k => playLine(of(k))); $("fList").querySelectorAll("textarea").forEach(t => t.oninput = () => drafts.set(t.dataset.ftext, t.value));
+  on("fuk", async (k, b) => { b.disabled = true; b.textContent = "Перекладаю…"; try { const [uk] = await toUk([text(k)]); b.closest(".line3").querySelector(".hint").textContent = uk; b.textContent = "Переклад"; } catch (e) { $("fMsg").textContent = e.message; b.textContent = "Переклад"; } b.disabled = false; });
+  const send = async (k, ok) => { const x = of(k); voice.pause(); $("fMsg").textContent = ""; try { await api("revoice", { id:project.id, ch:x.ch, n:x.n, old:x.text, text:ok ? x.text : text(k), ok }); drafts.delete(k); ok ? sent.delete(k) : sent.add(k); if (!ok) x.waits = true; else x.doubt = false; drawFix(); poll(); } catch (e) { $("fMsg").textContent = e.message; } };
+  on("fgo", k => send(k, false)); on("fok", k => send(k, true)); markFix();
+}
+$("fAll").onchange = drawFix; new MutationObserver(() => { if (!$("mFix").classList.contains("on")) { voice.pause(); sent.clear(); } }).observe($("mFix"), { attributes:true, attributeFilter:["class"] });
 // --- чат про кадри: живе поза #view, тому перемальовування не стирає недописаного
 let chatFor = null, chatLog = [], chatOn = localStorage.getItem("chat") !== "off";
 const chatWaits = () => chatLog.some(m => m.state === "wait");
@@ -413,7 +447,7 @@ async function poll() {
     $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; const quiet = j.running && j.idle > 120 ? Math.floor(j.idle / 60) : 0; $("stage").textContent = j.running ? text + (quiet ? ` · без змін ${quiet} хв` : "") : "Не вдалося завершити"; $("jobErr").textContent = j.error || (quiet >= 15 ? "Довго немає змін. Натисніть «Зупинити», відкрийте проєкт і натисніть «Продовжити»: зроблене збережено." : "");
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = $("yMsg").textContent = j.running ? text + "…" : j.error;
-    if ($("mTry").classList.contains("on")) lockTry(j.running);
+    if ($("mTry").classList.contains("on")) lockTry(j.running); if ($("mFix").classList.contains("on")) $("fMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mCompare").classList.contains("on")) $("cmpGo").disabled = j.running, $("cmpMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
     if (chatWaits()) await loadChat();
@@ -424,6 +458,7 @@ async function poll() {
       polling = false; const f = after; after = null;
       if (j.project && closed !== j.project && (!project || project.id === j.project)) await open(j.project); else loadProjects();
       if (!j.error && f) f(j.result);
+      if (!j.error && project?.voice?.some(x => x.waits)) try { await api("revoice", { id:project.id }); poll(); return; } catch {}
       await loadChat(); drawChat(); if (!j.error && chatWaits()) try { await sendChat(""); } catch {}  // написали в останню мить
       return;
     }

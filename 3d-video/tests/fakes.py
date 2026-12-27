@@ -19,7 +19,7 @@ class M:
         assert os.path.exists(ref_audio) and inference_timesteps if "Vox" in self.name else (lang_code in ("sv", "de") and os.path.exists(ref_audio)) if "chatterbox" in self.name else instruct if "Design" in self.name else (voice or (ref_audio and ref_text)) and lang_code != "sv"
         print(self.name, file=open(os.environ["FAKE_STATE"] + ".models", "a"))
         n = os.environ["FAKE_STATE"]; k = int(open(n).read() or 0) if os.path.exists(n) else 0; open(n, "w").write(str(k + 1))
-        said = "completely different words here" if k == 1 else text   # друга спроба навмисно невдала
+        said = "completely different words here" if k == 1 or "Holme" in text else text   # друга спроба навмисно невдала
         f = tempfile.mktemp(suffix=".wav")
         subprocess.run(["espeak-ng", "-w", f, said], check=True)
         a, sr = read_wav(f)

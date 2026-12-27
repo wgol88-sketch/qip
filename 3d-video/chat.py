@@ -59,13 +59,14 @@ class ChatMixin:
 
     def heed(self, p):
         """Те саме посеред іншої роботи: ліміт Claude не зупиняє її, повідомлення чекає далі."""
+        spoken = self.apply_voice(p)
         try:
-            return self.chat_turn(p)
+            return self.chat_turn(p) or spoken
         except BrainError as e:
             if self.cancelled.is_set():
                 raise
             self.log(f"⚠️ Чат відповість пізніше: {e}")
-            return False
+            return spoken
 
     def chat_turn(self, p):
         """Виконує все, що назбиралося в чаті. Викликається там, де проєкт можна безпечно змінювати. True, якщо кадри змінилися."""
