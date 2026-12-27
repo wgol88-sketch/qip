@@ -25,6 +25,9 @@ CHANNELS = [
     {"id": "mvs_ukraine", "name": "МВС України", "credit": "Ministry of Internal Affairs of Ukraine", "terms": "https://mvs.gov.ua/"},
     {"id": "synegubov", "name": "Харківська ОВА", "credit": "Kharkiv Regional Administration", "terms": "https://kharkivoda.gov.ua/"},
     {"id": "news_kremlin", "name": "Кремль", "credit": "Kremlin", "terms": "http://en.kremlin.ru/about/copyrights"},
+    {"id": "government_rus", "name": "Уряд Росії", "credit": "Government of Russia", "terms": "http://government.ru/en/"},
+    {"id": "KZgovernment", "name": "Уряд Казахстану", "credit": "Government of Kazakhstan", "terms": "https://primeminister.kz/en"},
+    {"id": "idfofficial", "name": "Армія Ізраїлю", "credit": "Israel Defense Forces", "terms": "https://www.idf.il/en/"},
 ]
 SOURCE = {"de": "Quelle", "en": "Source", "uk": "Джерело", "ru": "Источник", "es": "Fuente", "fr": "Source", "it": "Fonte", "pt": "Fonte", "sv": "Källa"}
 
