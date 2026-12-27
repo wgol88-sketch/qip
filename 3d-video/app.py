@@ -164,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"Внутрішня помилка: {e}"}, 500)
 
     def _act(self, path, body):
-        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat"):
+        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat", "/api/translate"):
             if not find_claude():
                 raise VideoError("Спершу встановіть Claude Code: кнопка «Claude» вгорі.")
         if path == "/api/script":
@@ -197,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.more_video(body.get("id"))
         if path == "/api/chat":
             return studio.say(body)
+        if path == "/api/translate":
+            return studio.translate(body)
         if path == "/api/shot":
             return studio.edit_shot(body)
         if path == "/api/keys":
@@ -260,7 +262,7 @@ def main():
             threading.Event().wait()
         try:
             import webview
-            webview.create_window(APP_NAME, url, width=1320, height=880, min_size=(960, 620))
+            webview.create_window(APP_NAME, url, width=1320, height=880, min_size=(960, 620), text_select=True)
             webview.start()
         except ImportError:
             import webbrowser

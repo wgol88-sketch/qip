@@ -121,11 +121,21 @@ elif text.startswith("Translate for the author"):
     count("translate"); a, b = text.split("\nTitles:\n")[1].split("\nThumbnails, ")
     row = lambda t: [{"n": int(n), "uk": "Переклад: " + w, "about": "Про подію"} for n, w in re.findall(r"^(\d+): (.*?)(?:; pictures.*)?$", t, re.M)]
     out = {"titles": row(a), "covers": row(b)}
+elif text.startswith("Film archive, queries"):
+    count("reel-queries"); out = {"queries": ["liberty ship", "ship scrapping"]}
+elif text.startswith("Film archive, choice"):
+    count("reel-choice"); assert "0: Scrapping a Ship" in text; out = {"films": [0, 0, 9]}
+elif text.startswith("Film archive, log"):
+    count("reel-log"); assert len(images) == 1
+    out = {"frames": [{"n": i, "good": i != 1, "see": f"REEL welder {i}"} for i in range(4)] + [{"n": 99, "good": True, "see": "x"}]}
+elif text.startswith("Translate into Ukrainian"):
+    out = {"parts": [{"n": int(n), "uk": "УКР " + t} for n, t in re.findall(r"^\[(\d+)\] (.*)$", text, re.M)]}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 5
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}
 elif text.startswith("Plan a"):
     print(SEEN); count("outline")
+    if "Scrapping" in text: assert "REEL welder 0" in text and "REEL welder 1" not in text; count("reel-outline")
     n = int(re.search(r"exactly (\d+) chapters", text).group(1))
     out = {"titles": ["Doc", "B", "C"], "plot": "Сюжет", "description": "Desc", "chapters": [{"title": f"Part {i + 1}", "covers": "x", "hook": "y"} for i in range(n)], "mechanism": 1}
 elif text.startswith("Documentary topic"):
@@ -155,6 +165,7 @@ elif text.startswith("Picture desk"):
     out = {"reply": "Відповідь " + wish[:20], "rule": "only modern" if "modern" in wish else "", "shots": [{"shot": n, "action": "back" if "back" in wish else "replace", "show": "harbor view", "kind": "video" if "video" in wish else "any", "queries": ["fresh harbor", "sea"]} for n in nums]}
 elif "Library of" in text and "Planned picture" in text:
     count("match")
+    if "REEL welder" in text: assert "\n0: REEL welder 0 (video)" in text; count("reel-match")
     rows = [int(x) for x in re.findall(r"^(\d+): \"", text, re.M)]
     out = {"shots": [{"shot": x, "picks": [i, i + 1, 9999], "show": f"meaning {x}", "queries": [f"stock {x}"]} for i, x in enumerate(rows)]}
 elif "Pictures the film needs" in text:

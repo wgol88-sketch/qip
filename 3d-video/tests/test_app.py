@@ -378,6 +378,24 @@ class News(App):
 class Documentary(App):
     PORT = 8767
 
+    def test_reel(self):
+        """Спершу плівка: каталог кадрів, текст під нього, ці ж моменти у відео. І переклад виділеного."""
+        ask = {"mode": "doc", "topic": "Scrapping a liberty", "lang": "de", "format": "case", "seconds": 300, "reel": True}
+        self.call("/api/script", ask)
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        s, said = j["result"], (self.tmp / "state.claude").read_text().split("\n")
+        self.assertEqual((s["moments"], s["format"], said.count("reel-log"), said.count("reel-outline")), (3, "case", 1, 1), j["log"])
+        self.assertEqual(self.call("/api/translate", {"parts": ["Guten Tag", " ", "Zwei"]}), {"parts": ["УКР Guten Tag", "УКР Zwei"]})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/translate", {"parts": []})
+        pid = self.call("/api/create", {**s, "text": s["script"], "title": "R", "voice": "preset:Ryan", "visuals": "mostly", "insert3d": ""})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        p = json.loads((self.tmp / "video" / "projects" / pid / "project.json").read_text())
+        self.assertTrue(any((x.get("media") or {}).get("id", "").startswith("archive-old-film-") for x in p["shots"]), j["log"])
+        self.assertIn("reel-match", (self.tmp / "state.claude").read_text())
+
     def test_long_video(self):
         limit = self.tmp / "state.limit"
         limit.touch()

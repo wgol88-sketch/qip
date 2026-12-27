@@ -11,6 +11,7 @@ from pathlib import Path
 
 import footage
 import media
+import reel
 import official
 from brain import BrainError
 from docbrain import DocBrain
@@ -196,6 +197,8 @@ class DocMixin:
         from studio import LANGS, VIDEO_DIR
         VIDEO_DIR.mkdir(parents=True, exist_ok=True)
         want = [body["topic"].strip()[:500], body["lang"], body["seconds"], body.get("format"), (body.get("notes") or "").strip()[:1000], body.get("insert3d") == "all"]
+        first = bool(body.get("reel")) and not want[5]  # спершу плівка, потім текст
+        want += ["reel"] if first else []
         f = VIDEO_DIR / "draft_doc.json"
         try:
             draft = json.loads(f.read_text(encoding="utf-8"))
@@ -209,7 +212,15 @@ class DocMixin:
                 tmp = f.with_suffix(".tmp")
                 tmp.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(f)
-        s = self.doc_brain(body.get("model")).write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save, want[5])
+        brain, items = self.doc_brain(body.get("model")), []
+        if first:
+            items = reel.gather(brain, want[0], VIDEO_DIR / "tmp" / "reel", self.stage, self.log, self.cancelled.is_set, draft, save)
+            if self.cancelled.is_set():
+                from studio import VideoError
+                raise VideoError("Зупинено.")
+        s = brain.write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save, want[5], reel=reel.listing(items))
+        s["format"] = want[3] or ""
+        s["reel"], s["moments"] = reel.keep(items, VIDEO_DIR / "reels"), len(items)
         (VIDEO_DIR / "last_script.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
         f.unlink(missing_ok=True)
         return s
@@ -232,6 +243,8 @@ class DocMixin:
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
              "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": body["format"] if body.get("format") in ("cutaway", "news") else "",
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
+        if reel.load(body.get("reel"), VIDEO_DIR / "reels"):
+            p["reel"] = body["reel"]
         if p["style"] == "news":
             p["clips"] = footage.clean(body.get("clips"))
             num = lambda v: float(v) if isinstance(v, (int, float)) else 0
@@ -506,6 +519,11 @@ class DocMixin:
             for s in p["shots"]:  # раніше тут стояли випадкові найближчі фото
                 if s.pop("weak", None):
                     s.pop("media", None)
+
+        if p.get("reel") and not lib.get("reel"):  # моменти з плівок ідуть першими: текст писався під них
+            from studio import VIDEO_DIR
+            lib["items"] = {**{x["id"]: {**x, "about": x["film"], "found": ""} for x in reel.load(p["reel"], VIDEO_DIR / "reels")}, **lib["items"]}
+            lib["reel"] = True
 
         def save():
             f.write_text(json.dumps(lib, ensure_ascii=False), encoding="utf-8")
