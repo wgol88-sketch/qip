@@ -135,7 +135,7 @@
   <div class="hint">Claude шукає події останніх 24 годин. Лишаються тільки ті, про які пишуть щонайменше два різні сайти.</div>
   <div class="moods" id="nRegions"></div>
   <div><label class="t" for="nSecs">Тривалість випуску</label><select id="nSecs"><option value="300">5 хвилин</option><option value="480">8 хвилин</option><option value="600">10 хвилин</option><option value="900">15 хвилин</option><option value="1200">20 хвилин</option><option value="1800">30 хвилин</option></select></div>
-  <div><label class="t" for="nWipe">Перехід між новинами</label><select id="nWipe"><option value="map">Карта: де це сталося</option><option value="stripes">Смуги із заголовком</option><option value="fast">Швидкий змах</option><option value="">Лише напис на кадрі</option></select></div>
+  <div><label class="t" for="nWipe">Перехід між новинами</label><select id="nWipe"><option value="stripes">Смуги із заголовком</option><option value="map">Карта: де це сталося</option><option value="fast">Швидкий змах</option><option value="">Лише напис на кадрі</option></select></div>
   <div class="row"><button class="btn" id="nFind">Зібрати новини</button><button class="ghost" id="nLast">Останній список</button><button class="ghost" data-close>Закрити</button></div>
   <details id="nFresh"><summary>Звідки брати свіжі кадри</summary>
     <p class="hint">З увімкнених джерел програма бере відео й фото саме цих подій за останні 36 годин і підписує джерело на кадрі. Перші в списку самі дозволили брати їхні матеріали. На сайтах Єврокомісії та Білого дому програма ще й шукає кадри до тексту випуску. Решту вмикайте, коли перевірите умови на їхньому сайті.</p>
@@ -506,7 +506,7 @@ $("openNews").onclick = async () => {
   drawChannels((await api("channels")).channels);
   const saved = JSON.parse(localStorage.getItem("regions") || "null") || Object.keys(info.regions), last = await api("news");
   $("nRegions").innerHTML = Object.entries(info.regions).map(([k, v]) => `<button class="ghost ${saved.includes(k) ? "on" : ""}" aria-pressed="${saved.includes(k)}" data-region="${k}">${esc(v)}</button>`).join("");
-  document.querySelectorAll("[data-region]").forEach(b => b.onclick = () => b.setAttribute("aria-pressed", b.classList.toggle("on"))); $("nSecs").value = localStorage.getItem("newsSecs") || 600; $("nWipe").value = localStorage.getItem("newsWipe") ?? "map"; $("nWipe").onchange = () => localStorage.setItem("newsWipe", $("nWipe").value);
+  document.querySelectorAll("[data-region]").forEach(b => b.onclick = () => b.setAttribute("aria-pressed", b.classList.toggle("on"))); $("nSecs").value = localStorage.getItem("newsSecs") || 600; $("nWipe").value = localStorage.getItem("newsWipe") ?? "stripes"; $("nWipe").onchange = () => localStorage.setItem("newsWipe", $("nWipe").value);
   $("nLast").hidden = !last.stories.length; $("nLast").onclick = () => { $("mNews").classList.remove("on"); showNews(last); }; $("mNews").classList.add("on");
 };
 $("nFind").onclick = async () => {
@@ -526,7 +526,7 @@ $("go").onclick = async () => {
   run(async () => {
     const m = $("music").files[0];
     const { id } = await api("create", { mode, visuals:$("visuals").value, format:script?.format || $("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, look:$("look").value, model:$("model").value,
-      captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "", proofs:script?.proofs || [], clips:script?.clips || [], wheres:script?.wheres || [], wipe:localStorage.getItem("newsWipe") ?? "map" });
+      captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "", proofs:script?.proofs || [], clips:script?.clips || [], wheres:script?.wheres || [], wipe:localStorage.getItem("newsWipe") ?? "stripes" });
     await open(id);
   });
 };
