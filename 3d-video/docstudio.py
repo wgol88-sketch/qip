@@ -230,6 +230,10 @@ class DocMixin:
              "description": str(body.get("description") or "")[:3000], "mechanism": int(body.get("mechanism", -1)) if body.get("insert3d") == "one" else -1,
              "footage": body.get("visuals") == "video", "share": {"third": .35, "half": .5, "most": .8, "all": 1}.get(body.get("insert3d"), 0), "inserts": [], "style": body["format"] if body.get("format") in ("cutaway", "news") else "",
              "sources": [{"title": str(x.get("title", ""))[:200], "url": str(x.get("url", ""))[:1000]} for x in body.get("sources") or [] if isinstance(x, dict)][:80]}
+        if p["style"] == "news":
+            num = lambda v: float(v) if isinstance(v, (int, float)) else 0
+            p["proofs"] = [{"story": int(num(x.get("story"))), "id": x["id"], "source": str(x.get("source", ""))[:80], "page": str(x.get("page", ""))[:500], "start": max(0, num(x.get("start"))), "length": min(10, num(x.get("length")))}
+                           for x in body.get("proofs") or [] if isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{10}", str(x.get("id")))][:15]
         if body.get("insert3d") == "one" and not 0 <= p["mechanism"] < len(chapters):
             p["mechanism"] = min(1, len(chapters) - 1)
         (self.dir(p["id"]) / "media").mkdir(parents=True, exist_ok=True)
@@ -262,6 +266,7 @@ class DocMixin:
                 finally:
                     self.prefix = ""
         if p.get("style") == "news":
+            self.place_proofs(p)
             self.fresh(p)
         self.pictures(p)
         if p.get("mostly"):
@@ -622,7 +627,8 @@ class DocMixin:
                 used.add(it["id"])
                 s["weak"] = True
                 continue
-            near = next((p["shots"][j]["media"] for j in range(k - 1, -1, -1) if p["shots"][j].get("media")), None)
+            # запис події стоїть лише на своєму реченні: на чужому він показував би неправду
+            near = next((m for j in range(k - 1, -1, -1) if (m := p["shots"][j].get("media")) and m["source"] not in ("Відео-доказ", "Telegram")), None)
             s["media"] = dict(near) if near else None
 
     def look_at(self, p, found, brain, loose=False):

@@ -1,6 +1,7 @@
 """Наскрізний тест: python -m unittest discover tests (потрібні espeak-ng, ffmpeg і браузер)."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -257,6 +258,15 @@ class News(App):
         self.assertEqual((x["origins"], x["status"], [v["title"] for v in x["views"]], x["evidence"]), (1, "disputed", ["tagesschau.de", "polsatnews.pl", "zakon.kz"], []))
         with self.assertRaises(urllib.error.HTTPError):
             self.call("/api/news/write", {"stories": [], "lang": "de"})
+        # відео-доказ: підтверджене йде у випуск, без сторінки з цим записом лишається непідтвердженим
+        for n, ask in enumerate(({"file": "v.mp4", "source": "Me"}, {"url": "https://t.me/GeneralStaffZSU/3"})):
+            (self.tmp / "video" / "tmp").mkdir(parents=True, exist_ok=True)
+            shutil.copy(self.tmp / "f.mp4", self.tmp / "video" / "tmp" / "v.mp4")
+            self.call("/api/news/proof", {"story": n, **ask})
+            j = self.wait()
+            self.assertEqual(j["error"], "", j["log"])
+        x = [s["proof"] for s in self.call("/api/news")["stories"]]
+        self.assertEqual([(y["match"], y["source"], y["length"]) for y in x], [("unclear", "Me", 10), ("yes", "RMF24", 10)])
         self.call("/api/news/write", {"stories": [0, 1], "lang": "de", "seconds": 120})
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
@@ -273,6 +283,10 @@ class News(App):
         self.assertTrue(m["credit"].startswith("General Staff of Ukraine, "))
         self.assertIn("General Staff of Ukraine (CC BY 4.0)", (self.tmp / "video" / "projects" / pid / "description.txt").read_text())
 
+        shown = [s for s in p["shots"] if (s.get("media") or {}).get("source") == "Відео-доказ"]  # на екрані до 10 с і лише у своїй новині
+        self.assertTrue(shown and shown[0]["media"]["credit"] == "RMF24" and sum(s["length"] for s in shown) <= 10.1, j["log"])
+        self.assertIn("Video", shown[0]["text"])
+        self.assertEqual(len({s["ch"] for s in shown}), 1)
         # пошук ЄС: лише його власні ролики, у підписі власник і «Archivbild»
         eu = [s["media"] for s in p["shots"] if (s.get("media") or {}).get("id", "").startswith("eu-")]
         self.assertTrue(eu, j["log"])

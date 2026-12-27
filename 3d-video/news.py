@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from brain import BrainError, list_, obj, text_
+import proof
 from fresh import SOURCE
 from style import pace, robotic
 
@@ -83,7 +84,8 @@ Search how newsrooms in different countries report this very event, in their own
 - `views`: 4-8 outlets, at most two per country, only pages from your search results that you saw reporting this event. Newsrooms with editors only: no blogs, forums or community posts.
 - `origin` matters most: many outlets repeat one agency or one official. Ten sites that relay the same statement are one origin.
 - The number of outlets or countries that repeat a claim proves nothing. Who is responsible follows only from evidence, or from an admission. Without it the question belongs in `disputed`, with every version and its original source, however many outlets repeat one of them.
-- `evidence`: only what really exists on a page from your results. Say what it does not prove. A video that nobody has verified is not evidence; leave it out. An empty list is a normal answer.
+- `evidence`: only what really exists on a page from your results. Say what it does not prove. A video that only circulates on social media, with no newsroom or official behind it, is not evidence; leave it out. An empty list is a normal answer.
+- Search explicitly for video of the event itself, in the language of the place: surveillance cameras, eyewitnesses, police or army recordings. When a newsroom has published such a recording, list that page as `video` and say whether anybody has verified place and time. A public Telegram post with the original recording is welcome too.
 - Nothing from memory.""", PRESS, search=True, timeout=600)
     out["views"] = [v for v in brain.real_sources([{**v, "title": v["outlet"]} for v in out["views"]], seen) if site(v["url"]) not in BLOCKED]
     out["evidence"] = [e for e in brain.real_sources(out["evidence"], seen) if site(e["url"]) not in BLOCKED]
@@ -127,7 +129,7 @@ def write(brain, stories, lang, language, seconds, date, stage, log):
     """Випуск: короткий вступ, історії по черзі, кінець. Кожна звіряється лише зі своїми фактами."""
     n, words = len(stories), round(seconds * pace(lang))
     each = round((words - 60) / n)
-    notes = ["\n".join(["- " + f for f in s["facts"]] + [f"- When: {s['when']}"] + ([f"- Disputed or attributed: {s['sides']}"] if s["sides"] else []) + press_notes(s.get("press"))) for s in stories]
+    notes = ["\n".join(["- " + f for f in s["facts"]] + [f"- When: {s['when']}"] + ([f"- Disputed or attributed: {s['sides']}"] if s["sides"] else []) + press_notes(s.get("press")) + proof.note(s)) for s in stories]
     listing = "\n\n".join(f"Story {i + 1} ({REGIONS[s['region']][1]}):\n{x}" for i, (s, x) in enumerate(zip(stories, notes)))
     writer = f"You write spoken news in {language} for a calm, precise daily world news programme. Spoken words only: no headings, brackets, links or markup."
     stage("Пишу випуск")
@@ -139,9 +141,10 @@ def write(brain, stories, lang, language, seconds, date, stage, log):
 - Your own wording: never copy sentences from the outlets. A quotation only when the notes contain the exact words, with the speaker.
 - Every claim of a government, an army or a party keeps its owner in the sentence ("nach Angaben aus Kyjiw", "Moskau erklärt"). What is not confirmed is said to be not confirmed. No opinion, no mockery, no drama, no guesses about motives. Neutral words for all sides.
 - Where a story has a status "contradict" or "only one side", give each version one sentence with its owner, say what the evidence shows, and leave open who is responsible. Never decide it by how many countries or outlets say so, and never name a culprit the notes do not prove.
+- Deaths and injuries are said plainly and once, with the number and its source: the ordinary words of a news desk ("getötet", "ums Leben gekommen", "killed"). No euphemisms or altered spellings, no description of wounds, bodies or suffering, nothing that uses the dead for suspense.
 - Short sentences for the ear. Lead from one story to the next with half a sentence at most. Say numbers as a presenter would read them.
 - `end`: one or two sentences, about 15 words, that close the programme without asking for a subscription.
-- `titles`: 3 honest video titles in {language}, up to 70 characters, naming the two strongest events; no shouting. `description`: 3 sentences in {language}. `plot`: 2 sentences in Ukrainian about how the programme is built.
+- `titles`: 3 honest video titles in {language}, up to 70 characters, naming the two strongest events; no shouting; when people died, name the event calmly and never lead with the dead as a lure. `description`: 3 sentences in {language}. `plot`: 2 sentences in Ukrainian about how the programme is built.
 Only facts from the notes.""",
                     obj(intro=text_(), stories=list_(obj(title=text_(), text=text_())), end=text_(), titles=list_(text_()), description=text_(), plot=text_()))
     if len(out["stories"]) != n:
@@ -277,6 +280,7 @@ class NewsMixin:
             self.save_json("news.json", saved)
             s = write(self.doc_brain(body.get("model")), chosen, lang, LANGS[lang][0], max(120, min(int(body.get("seconds") or 540), 1200)) * speed, f"{date:%Y-%m-%d}", self.stage, self.log)
             s["seconds"] = round(s["seconds"] / speed)
+            s["proofs"] = [{"story": n, **{k: x["proof"][k] for k in ("id", "source", "page", "start", "length")}} for n, x in enumerate(chosen) if (x.get("proof") or {}).get("match") == "yes"]
             self.save_json("last_script.json", s)
             return s
         self.start(None, go)

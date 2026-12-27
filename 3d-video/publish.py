@@ -20,7 +20,7 @@ COVER = dict(frame=dict(type="integer", description="number of the frame on the 
              idea=text_("why a stranger would click, one sentence in Ukrainian"))
 COVER_RULES = """Thumbnail rules. It is seen at the size of a postage stamp on a phone, so: one large subject that reads at once, strong contrast, 1-4 words. The words do not repeat the title, they raise the question the title answers.
 Do not choose a frame that is dark, blurry, crowded or needs explaining. Raise `zoom` when the subject is small. Use an arrow or circle only when one small detail is the whole point, and then place it exactly on that detail. The lower right corner is covered by the video length.
-Show and promise only what the video really contains."""
+Show and promise only what the video really contains. When the subject involves real deaths, a war or a disaster: no blood, bodies or people in distress in the frame, no numbers of dead and no lurid words on the thumbnail; the words name the place or the open question."""
 
 
 def one_line(s, n):

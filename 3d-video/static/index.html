@@ -460,11 +460,28 @@ function pressCard(p) {
     ${p.evidence.length ? `<p><b>Докази</b></p><ul>${p.evidence.map(e => `<li>${kinds[e.kind] || ""}: ${esc(e.what)} ${esc(e.supports)} ${link(e)}</li>`).join("")}</ul>` : `<p class="hint">Перевірених відео чи інших доказів не знайдено.</p>`}
     <p><b>Хто що пише</b></p><ul>${p.views.map(v => `<li>${esc(v.country)}, ${link(v)}${v.state ? " (державне видання)" : ""}: ${esc(v.says)} <span class="hint">Звідки: ${esc(v.origin)}</span></li>`).join("")}</ul></details>`;
 }
+function proofCard(s, i) {
+  const p = s.proof, safe = u => /^https?:/.test(u || "") ? esc(u) : "#", found = (s.press?.evidence || []).filter(e => e.kind === "video");
+  if (p) return `<div class="script"><p><b>${{ yes:"🎥 Відео-доказ підтверджено, буде у випуску", unclear:"🎥 Відео не підтверджено, у випуск не піде", no:"🎥 Це не та подія, у випуск не піде" }[p.match]}</b> (${esc(p.source)}, ${Math.round(p.length)} с)</p><p>${esc(p.why)}</p><p class="hint">${p.pages.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</p><button class="ghost" data-noproof="${i}">Прибрати відео</button></div>`;
+  return `<details class="script"><summary>🎥 Додати відео-доказ${found.length ? ` · знайдено: ${found.length}` : ""}</summary>
+    ${found.length ? `<p>Де показано запис події:</p><ul>${found.map(e => `<li><a href="${safe(e.url)}" target="_blank" rel="noreferrer">${esc(e.title)}</a>: ${esc(e.what)}</li>`).join("")}</ul>` : ""}
+    <label class="t">Файл із відео<input type="file" accept=".mp4,.mov,.webm"></label>
+    <label class="t">або посилання на допис у публічному каналі<input type="text" data-link placeholder="https://t.me/назва/123"></label>
+    <label class="t">Хто зняв або показав першим<input type="text" data-who maxlength="80" placeholder="Можна не писати, програма пошукає"></label>
+    <button class="ghost" data-proof="${i}">Перевірити й додати</button><div class="err"></div>
+    <p class="hint">У випуску буде до 10 секунд, без звуку, з підписом джерела. Це чужий запис: автор може поскаржитися, тому краще попросити дозвіл.</p></details>`;
+}
 function showNews(r) {
   closed = project?.id || closed; project = null; loadProjects(); const safe = u => /^https?:/.test(u) ? esc(u) : "#", when = new Date(r.at * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" });
   $("view").innerHTML = `<div class="head"><h2>Новини дня</h2><button class="ghost" data-shut>✕ Закрити</button></div><p class="hint">Зібрано: ${when}. Зніміть позначку з того, що не потрібно. Перевірте джерела: свіжі новини часто уточнюють.</p>
-    <div class="line"><button class="btn" id="nWrite"></button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}${pressCard(s.press)}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
+    <div class="line"><button class="btn" id="nWrite"></button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}${pressCard(s.press)}${proofCard(s, i)}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
   const count = () => { const n = newsPick().length; $("nWrite").textContent = `Написати випуск (новин: ${n})`; $("nWrite").disabled = !n || jobNow(); }; document.querySelectorAll("[data-story]").forEach(b => b.onchange = count); count();
+  document.querySelectorAll("[data-proof]").forEach(b => b.onclick = async () => {
+    const box = b.closest("details"), f = box.querySelector("input[type=file]").files[0], msg = box.querySelector(".err"); msg.textContent = ""; if (!await ready()) return;
+    try { const file = f ? await upload(f) : null; await run(() => api("news/proof", { story:+b.dataset.proof, file, url:box.querySelector("[data-link]").value, source:box.querySelector("[data-who]").value, model:$("model").value }), showNews); } catch (e) { msg.textContent = e.message; }
+    if ($("msg").textContent) msg.textContent = $("msg").textContent;
+  });
+  document.querySelectorAll("[data-noproof]").forEach(b => b.onclick = async () => { await api("news/proof", { story:+b.dataset.noproof, remove:true }); showNews(await api("news")); });
   $("nWrite").onclick = async () => { if (await ready()) run(() => api("news/write", { stories:newsPick(), lang:$("lang").value, seconds:+$("nSecs").value, speed:+$("speed").value, model:$("model").value }), s => takeScript(s)); };
 }
 function drawChannels(list) {
@@ -499,7 +516,7 @@ $("go").onclick = async () => {
   run(async () => {
     const m = $("music").files[0];
     const { id } = await api("create", { mode, visuals:$("visuals").value, format:script?.format || $("format").value, insert3d:$("insert3d").value, mechanism:script?.mechanism ?? -1, text:$("text").value, lang:$("lang").value, aspect:$("aspect").value, voice:$("voice").value, voice_style:$("vstyle").value, speed:+$("speed").value, pitch:+$("pitch").value, look:$("look").value, model:$("model").value,
-      captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "" });
+      captions:$("caps").checked, music:m ? await upload(m) : null, title:script ? title : "", sources:script?.sources || [], facts:script?.facts || "", description:script?.description || "", proofs:script?.proofs || [] });
     await open(id);
   });
 };
