@@ -451,10 +451,19 @@ $("tLast").onclick = async () => { showTopics(await api("topics")); $("mTopics")
 $("tFind").onclick = async () => { if (!await ready()) return; $("mTopics").classList.remove("on"); run(() => api("topics", { wish:$("tWish").value, format:$("tFormat").value, lang:$("lang").value, model:$("model").value }), showTopics); };
 // --- новини дня: країни -> список із джерелами -> випуск
 const newsPick = () => [...document.querySelectorAll("[data-story]:checked")].map(b => +b.dataset.story);
+function pressCard(p) {
+  if (!p) return "";
+  const safe = u => /^https?:/.test(u || "") ? esc(u) : "#", link = x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.outlet || x.title)}</a>`;
+  const kinds = { video:"Відео", photo:"Фото", satellite:"Супутник", document:"Документ", court:"Суд, поліція", "international body":"Міжнародна організація", witness:"Свідок" };
+  return `<details class="script"><summary>${{ confirmed:"✅ Підтверджено", one_side:"⚠️ Каже лише одна сторона", disputed:"⚖️ Сторони суперечать одна одній" }[p.status]} · незалежних джерел: ${p.origins}</summary><p>${esc(p.summary)}</p>
+    ${p.disputed.map(d => `<p><b>${esc(d.question)}</b></p><ul>${d.versions.map(v => `<li>${esc(v.by)}: ${esc(v.claim)}</li>`).join("")}</ul>`).join("")}
+    ${p.evidence.length ? `<p><b>Докази</b></p><ul>${p.evidence.map(e => `<li>${kinds[e.kind] || ""}: ${esc(e.what)} ${esc(e.supports)} ${link(e)}</li>`).join("")}</ul>` : `<p class="hint">Перевірених відео чи інших доказів не знайдено.</p>`}
+    <p><b>Хто що пише</b></p><ul>${p.views.map(v => `<li>${esc(v.country)}, ${link(v)}${v.state ? " (державне видання)" : ""}: ${esc(v.says)} <span class="hint">Звідки: ${esc(v.origin)}</span></li>`).join("")}</ul></details>`;
+}
 function showNews(r) {
   closed = project?.id || closed; project = null; loadProjects(); const safe = u => /^https?:/.test(u) ? esc(u) : "#", when = new Date(r.at * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" });
   $("view").innerHTML = `<div class="head"><h2>Новини дня</h2><button class="ghost" data-shut>✕ Закрити</button></div><p class="hint">Зібрано: ${when}. Зніміть позначку з того, що не потрібно. Перевірте джерела: свіжі новини часто уточнюють.</p>
-    <div class="line"><button class="btn" id="nWrite"></button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
+    <div class="line"><button class="btn" id="nWrite"></button></div><div class="ideas" style="margin-top:14px">${r.stories.map((s, i) => `<div class="idea"><label class="check"><input type="checkbox" data-story="${i}" ${i < r.count ? "checked" : ""}><span class="hint">${esc(info.regions[s.region])} · ${esc(s.when)}</span></label><h3>${esc(s.title)}</h3><div>${esc(s.what)}</div>${s.sides ? `<div class="hint"><b>Сторони кажуть різне або це не підтверджено:</b> ${esc(s.sides)}</div>` : ""}${pressCard(s.press)}<div class="hint">${s.sources.map(x => `<a href="${safe(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`).join(" · ")}</div></div>`).join("")}</div>`;
   const count = () => { const n = newsPick().length; $("nWrite").textContent = `Написати випуск (новин: ${n})`; $("nWrite").disabled = !n || jobNow(); }; document.querySelectorAll("[data-story]").forEach(b => b.onchange = count); count();
   $("nWrite").onclick = async () => { if (await ready()) run(() => api("news/write", { stories:newsPick(), lang:$("lang").value, seconds:+$("nSecs").value, speed:+$("speed").value, model:$("model").value }), s => takeScript(s)); };
 }

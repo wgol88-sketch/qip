@@ -252,13 +252,16 @@ class News(App):
         r = self.call("/api/news")
         self.assertEqual([s["title"] for s in r["stories"]], ["Germany 0", "Ukraine 0"])
         self.assertEqual({s["title"] for s in r["stories"][0]["sources"]}, {"dw.com", "bbc.co.uk"})
+        # три країни передрукували одне агентство: це одне джерело, і вину воно не доводить
+        x = r["stories"][0]["press"]
+        self.assertEqual((x["origins"], x["status"], [v["title"] for v in x["views"]], x["evidence"]), (1, "disputed", ["tagesschau.de", "polsatnews.pl", "zakon.kz"], []))
         with self.assertRaises(urllib.error.HTTPError):
             self.call("/api/news/write", {"stories": [], "lang": "de"})
         self.call("/api/news/write", {"stories": [0, 1], "lang": "de", "seconds": 120})
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])
         s = j["result"]
-        self.assertEqual((s["script"].count("# Thema"), s["format"], len(s["sources"])), (2, "news", 4))
+        self.assertEqual((s["script"].count("# Thema"), s["format"], len(s["sources"])), (2, "news", 7))
         pid = self.call("/api/create", {**s, "text": s["script"], "title": "N1", "voice": "preset:Ryan", "visuals": "", "insert3d": ""})["id"]
         j = self.wait()
         self.assertEqual(j["error"], "", j["log"])

@@ -79,6 +79,11 @@ elif text.startswith("YouTube package"):
     C = lambda i, **k: {"frame": i % n, "text": "Größter Verlust", "accent": "Verlust", "color": "yellow", "side": "left", "x": .5, "y": .5, "zoom": 1.2, "mark": "arrow", "mx": .6, "my": .5, "size": .15, "idea": "Чому", **k}
     out = {"titles": [{"text": f"Titel <{i}>", "why": "чому"} for i in range(5)], "description": "Der <erste> Satz.", "tags": ["Schiff", "schiff", "a, b"] + ["langer Suchbegriff %d" % i for i in range(60)],
            "hashtags": ["#Schiff", "See Fahrt", "1942"], "covers": [C(0), C(1, side="right", mark="circle"), C(999, x=7, text="")], "prompt": "A ship", "prompt_side": "left"}
+elif text.startswith("News desk, comparison of the press"):
+    count("press"); urls = [f"https://{h}/a" for h in ("tagesschau.de", "polsatnews.pl", "zakon.kz", "rt.com")]
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "Links: " + json.dumps([{"title": "t", "url": u} for u in urls])}]}}))
+    V = lambda u, o="Reuters", st=False: {"country": "Країна", "outlet": u.split("/")[2], "url": u, "says": "винна сторона Б", "origin": o, "state": st}
+    out = {"views": [V(u) for u in urls] + [V("https://made.up/x", "own reporting")], "agreed": ["PRESS agreed"], "disputed": [{"question": "Хто винен?", "versions": [{"claim": "Б", "by": "А"}, {"claim": "А", "by": "Б"}]}], "evidence": [{"kind": "video", "what": "w", "supports": "s", "url": "https://made.up/video", "title": "t"}], "status": "confirmed", "summary": "Підсумок"}
 elif text.startswith("News desk"):
     count("news"); region = "Germany" if "in Germany." in text else "Ukraine" if "in Ukraine." in text else "x"
     import datetime; day = datetime.datetime.now(datetime.timezone.utc).date(); urls = [f"https://{h}/{region}{i}" for i in range(4) for h in ("dw.com", "amp.dw.com", "bbc.co.uk", "rt.com")]
@@ -95,7 +100,7 @@ elif text.startswith("The image shows numbered frames of official footage"):
 elif text.startswith("Make the running order"):
     out = {"order": [1, 1, 99, 0], "same": []}
 elif text.startswith("Write the news programme"):
-    n = len(re.findall(r"^Story \d+", text, re.M)); assert "Kyiv says" in text
+    n = len(re.findall(r"^Story \d+", text, re.M)); assert "Kyiv says" in text and "PRESS agreed" in text and "responsibility is not established" in text
     out = {"intro": "DOC heute.", "stories": [{"title": f"# Thema {i}", "text": f"DOC Meldung {i}. Nach Angaben waren 5000 Menschen dort. Die Lage bleibt offen."} for i in range(n)], "end": "Das war der Tag.", "titles": ["N1", "N2", "N3"], "description": "D", "plot": "П"}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 4
