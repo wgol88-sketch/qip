@@ -12,6 +12,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import update
 from docbrain import ALLOWED
 from style import PACE
 from brain import FORMATS, MODELS, BrainError, find_claude, plain_env
@@ -136,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"voices": [{**{k: v.get(k) for k in ("id", "name", "about", "kind", "lang")}, "langs": [x for x in LANGS if speaks(v, x)], "native": [x for x in LANGS if speaks(v, x) and native(v, x)]} for v in studio.voices()], "langs": COUNTRIES, "best": {x: best(x) for x in LANGS}, "compare": list(PASSAGE), "aspects": list(SIZES), "models": MODELS,
                                    "formats": {k: v[0] for k, v in FORMATS.items()}, "pace": PACE, "regions": {k: v[0] for k, v in REGIONS.items()}, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
                                    "keys": sorted(studio.keys())})
+            if path == "/api/update":
+                return self._json(update.look())
             if path == "/api/claude":
                 return self._json(claude_status())
             if path == "/api/status":
@@ -183,8 +186,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/upload":
                 name = urllib.parse.parse_qs(query).get("name", [""])[0]
                 return self._json({"file": studio.save_upload(name, self.rfile, length)})
+            if path == "/api/update/file":
+                return self._json(renew(self.rfile, length))
             return self._json(self._act(path, json.loads(self.rfile.read(length) or b"{}")) or {"ok": True})
-        except (VideoError, BrainError) as e:
+        except (VideoError, BrainError, update.UpdateError) as e:
             self._json({"error": str(e)}, 400)
         except Exception as e:
             self._json({"error": f"Внутрішня помилка: {e}"}, 500)
@@ -223,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.more_video(body.get("id"))
         if path == "/api/chat":
             return studio.say(body)
+        if path == "/api/update":
+            return renew(body.get("name"))
         if path == "/api/prefs":
             return keep_prefs(body)
         if path == "/api/revoice":
@@ -279,6 +286,38 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen(["open", "-R", str(d / "video.mp4")] if (d / "video.mp4").exists() else ["open", str(d)])
             return None
         raise VideoError("Невідома дія.")
+
+
+def close_window():
+    studio.stop()
+    webview = sys.modules.get("webview")
+    for w in list(webview.windows) if webview else []:
+        w.destroy()
+
+
+def renew(source, length=0):
+    """source: назва знайденого в «Завантаженнях» або потік із вибраним архівом."""
+    def free():
+        if studio.job["running"]:
+            raise VideoError("Зачекайте: ще виконується завдання. Оновити можна, коли воно закінчиться.")
+    free()
+    if not length:
+        new = update.install(update.pick(source))
+    else:
+        if length > update.LIMIT:
+            raise VideoError("Архів завеликий.")
+        f = VIDEO_DIR / "tmp" / "update.zip"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(f, "wb") as out:
+                while length > 0 and (chunk := source.read(min(length, 1 << 20))):
+                    out.write(chunk)
+                    length -= len(chunk)
+            new = update.install(f)
+        finally:
+            f.unlink(missing_ok=True)
+    update.restart(close_window)
+    return {"version": new}
 
 
 def dress():

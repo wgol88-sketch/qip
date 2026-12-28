@@ -24,15 +24,5 @@ if [ ! -d "/Applications/Google Chrome.app" ] && [ ! -d "$HOME/Applications/Goog
 fi
 export SSL_CERT_FILE="${SSL_CERT_FILE:-$(./.venv/bin/python -c 'import certifi; print(certifi.where())')}"
 # значок для Dock і Launchpad: маленька програма, яка відкриває цю теку
-APP="$HOME/Applications/Розріз.app"
-if [ "$(uname)" = Darwin ] && { [ ! -e "$APP" ] || [ -f "$APP/Contents/Resources/home" ]; }; then
-  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" && {
-    cat static/icon.icns > "$APP/Contents/Resources/icon.icns"
-    cat static/Info.plist > "$APP/Contents/Info.plist"
-    cat static/open.sh > "$APP/Contents/MacOS/open"
-    pwd > "$APP/Contents/Resources/home"
-    chmod +x "$APP/Contents/MacOS/open"
-    touch "$APP"
-  }
-fi
+bash static/app.sh
 exec ./.venv/bin/python app.py

@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import zipfile
 import subprocess
 import sys
 import tempfile
@@ -680,6 +681,78 @@ class ManyScenes(App):
         self.assertIn("Врахую під час пошуку, кадри: 1.", chat[1]["text"], chat)
         self.assertIn("Змінено кадри: 2.", chat[3]["text"], chat)
         self.assertEqual(sum("Змінених кадрів для монтажу" in x for x in j["log"]), 2, j["log"])
+
+
+class Update(unittest.TestCase):
+    """Копія програми оновлюється з «Завантажень», а зіпсовані й чужі архіви її не чіпають."""
+    PORT = 8762
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.home, self.down = self.tmp / "prog", self.tmp / "down"
+        shutil.copytree(ROOT, self.home, ignore=shutil.ignore_patterns(".*", "__pycache__", "tests"))
+        self.down.mkdir()
+        (self.home / "version.txt").write_text("1700000000\n")
+        (self.home / ".venv").mkdir()
+        env = {**os.environ, "HOME": str(self.tmp), "VIDEO3D_NO_WINDOW": "1", "VIDEO3D_PORT": str(self.PORT), "VIDEO3D_HOME": str(self.tmp / "video"), "VIDEO3D_DOWNLOADS": str(self.down)}
+        self.app = subprocess.Popen([sys.executable, "app.py"], cwd=self.home, env=env, stdout=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                self.call()
+                break
+            except urllib.error.URLError:
+                time.sleep(.2)
+
+    def tearDown(self):
+        self.app.kill()
+        self.app.wait()
+
+    def call(self, data=None, path="/api/update"):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{self.PORT}{path}", data), timeout=60) as f:
+                return json.loads(f.read())
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read())
+
+    def pack(self, name, version, change=None, folder=False):
+        d = self.tmp / "make" / "Rozriz"
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns(".*", "__pycache__", "tests"))
+        (d / "version.txt").write_text(f"{version}\n")
+        for k, v in (change or {}).items():
+            (d / k).write_text(v)
+        if folder:
+            return shutil.move(d, self.down / name)
+        with zipfile.ZipFile(self.down / name, "w") as z:
+            for f in d.rglob("*"):
+                z.write(f, f.relative_to(d.parent))
+            z.writestr("Rozriz/../../evil.py", "bad")
+
+    def test_update(self):
+        self.assertIsNone(self.call()["found"])
+        (self.down / "rozriz-photo.zip").write_bytes(b"not a zip")
+        self.pack("Rozriz-old.zip", 1600000000)
+        self.assertIsNone(self.call()["found"])
+        self.assertIn("старіший", self.call((self.down / "Rozriz-old.zip").read_bytes(), "/api/update/file")["error"])
+        self.assertIn("error", self.call(b"garbage", "/api/update/file"))
+        self.assertIn("error", self.call(b'{"name":"../prog"}'))
+
+        self.pack("Rozriz.zip", 1900000000, {"brain.py": "def broken(:"})
+        self.assertEqual(self.call()["found"]["name"], "Rozriz.zip")
+        self.assertIn("пошкоджена", self.call(b'{"name":"Rozriz.zip"}')["error"])
+        self.assertEqual((self.home / "version.txt").read_text(), "1700000000\n")
+        self.assertIsNone(self.app.poll())
+        (self.down / "Rozriz.zip").unlink()
+
+        self.pack("Rozriz 2", 1800000000, {"fresh_file.py": "NEW = 1", "style.py": (ROOT / "style.py").read_text() + "\n# NEW\n"}, folder=True)
+        self.assertEqual(self.call()["found"], {"name": "Rozriz 2", "version": 1800000000})
+        self.assertEqual(self.call(b'{"name":"Rozriz 2"}'), {"version": 1800000000})
+        self.assertIn("# NEW", (self.home / "style.py").read_text())
+        self.assertNotIn("# NEW", (self.home / ".previous" / "style.py").read_text())
+        self.assertTrue((self.home / "fresh_file.py").exists() and (self.home / ".venv").is_dir() and not (self.home / ".update").exists())
+        self.assertTrue(os.access(self.home / "Розріз.command", os.X_OK))
+        self.assertFalse(list(self.tmp.rglob("evil.py")))
+        self.app.wait(timeout=15)  # сама закривається, щоб відкрилася нова
 
 
 class Kit(unittest.TestCase):

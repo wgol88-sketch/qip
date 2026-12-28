@@ -88,7 +88,7 @@
 </head>
 <body>
 <aside>
-  <div class="top"><h1 class="brand"><img alt="" id="logo">Розріз</h1><span><button class="ghost" id="openKeys">Стоки</button> <button class="ghost" id="openClaude"><span class="dot" id="dot"></span>Claude</button></span></div>
+  <div class="top"><h1 class="brand"><img alt="" id="logo">Розріз</h1><span><button class="ghost" id="openUpdate">Оновити</button> <button class="ghost" id="openKeys">Стоки</button> <button class="ghost" id="openClaude"><span class="dot" id="dot"></span>Claude</button></span></div>
   <div class="tabs" role="tablist"><button role="tab" data-mode="3d">3D-анімація</button><button role="tab" data-mode="doc">Документальне</button><button id="openNews">Новини дня</button></div>
   <div class="block">
     <div><div class="head"><label class="t" for="topic">Тема</label><button class="link" id="openTopics">Порадь теми</button></div><textarea id="topic" rows="3" placeholder="Чому ліфт не падає, якщо перерізати трос"></textarea></div>
@@ -189,6 +189,15 @@
   <div id="yList"></div>
   <div class="row"><button class="ghost" id="yAll">Озвучити все</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint" id="yMsg" role="status"></div>
+</div></div>
+
+<div class="modal" id="mUpdate"><div class="box">
+  <h2>Оновлення програми</h2>
+  <div class="hint" id="uNow"></div>
+  <div id="uFound"></div>
+  <div class="row"><button class="ghost" id="uPick">Вибрати архів</button><button class="ghost" data-close>Закрити</button></div>
+  <input type="file" id="uFile" accept=".zip" hidden>
+  <div class="hint" id="uMsg" role="status"></div>
 </div></div>
 
 <div class="modal" id="mFix"><div class="box" style="width:680px">
@@ -400,6 +409,24 @@ function drawFix() {
   const send = async (k, ok) => { const x = of(k); voice.pause(); $("fMsg").textContent = ""; try { await api("revoice", { id:project.id, ch:x.ch, n:x.n, old:x.text, text:ok ? x.text : text(k), ok }); drafts.delete(k); ok ? sent.delete(k) : sent.add(k); if (!ok) x.waits = true; else x.doubt = false; drawFix(); poll(); } catch (e) { $("fMsg").textContent = e.message; } };
   on("fgo", k => send(k, false)); on("fok", k => send(k, true)); markFix();
 }
+const when = v => v ? new Date(v * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
+async function renew(send) {
+  const buttons = [...$("mUpdate").querySelectorAll("button")]; buttons.forEach(b => b.disabled = true); $("uMsg").textContent = "Перевіряю і ставлю нову версію…";
+  try { const d = await send(); $("uFound").innerHTML = ""; $("uMsg").textContent = `Готово: версія від ${when(d.version)}. Програма закриється й відкриється знову.`; }
+  catch (e) { $("uMsg").textContent = e.message; buttons.forEach(b => b.disabled = false); }
+}
+$("openUpdate").onclick = async () => {
+  $("mUpdate").classList.add("on"); $("uNow").textContent = "Шукаю нову версію в «Завантаженнях»…"; $("uFound").innerHTML = ""; $("uMsg").textContent = "";
+  try {
+    const d = await api("update"), f = d.found;
+    $("uNow").textContent = d.version ? `Встановлено версію від ${when(d.version)}.` : "";
+    $("uFound").innerHTML = f ? `<div>У «Завантаженнях» є новіша версія від <b>${when(f.version)}</b>.</div><button class="btn" id="uGo" style="margin:10px 0">Поставити нову версію</button><div class="hint">Відео, голоси, ключі й налаштування лишаться.</div>`
+      : `<div>${d.closed ? "Mac не дав програмі зазирнути в «Завантаження». Виберіть архів самі." : "Новішої версії в «Завантаженнях» немає. Завантажте Rozriz.zip і натисніть «Оновити» ще раз або виберіть архів самі."}</div>`;
+    if (f) $("uGo").onclick = () => renew(() => api("update", { name:f.name }));
+  } catch (e) { $("uNow").textContent = e.message; }
+};
+$("uPick").onclick = () => $("uFile").click();
+$("uFile").onchange = () => { const f = $("uFile").files[0]; $("uFile").value = ""; if (f) renew(async () => { const r = await fetch("/api/update/file", { method:"POST", body:f }), d = await r.json(); if (d.error) throw new Error(d.error); return d; }); };
 $("fAll").onchange = drawFix; new MutationObserver(() => { if (!$("mFix").classList.contains("on")) { voice.pause(); sent.clear(); } }).observe($("mFix"), { attributes:true, attributeFilter:["class"] });
 // --- чат про кадри: живе поза #view, тому перемальовування не стирає недописаного
 let chatFor = null, chatLog = [], chatOn = localStorage.getItem("chat") !== "off";
