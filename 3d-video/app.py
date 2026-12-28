@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""3D-відео: тема -> сценарій -> 3D-анімація з озвучкою. Запуск: подвійний клік по «3D-відео.command»."""
+"""Розріз: тема -> сценарій -> 3D-анімація з озвучкою. Запуск: подвійний клік по «Розріз.command»."""
 import json
 import os
 import re
@@ -19,7 +19,7 @@ from news import REGIONS
 from voices import COUNTRIES, PASSAGE, best, native, speaks
 from studio import LANGS, SAMPLES, SIZES, VIDEO_DIR, Studio, VideoError
 
-APP_NAME = "3D-відео"
+APP_NAME = "Розріз"
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 MEDIA = {".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg", ".wav": "audio/wav", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 studio = Studio()
@@ -42,6 +42,32 @@ def terminal(command):
         raise VideoError(f"Виконайте в терміналі: {command}")
     script = command.replace("\\", "\\\\").replace('"', '\\"')
     subprocess.run(["osascript", "-e", 'tell application "Terminal" to activate', "-e", f'tell application "Terminal" to do script "{script}"'], check=False)
+
+
+prefs_lock = threading.Lock()
+
+
+def prefs():
+    try:
+        got = json.loads((VIDEO_DIR / "prefs.json").read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def keep_prefs(body):
+    """Останній вибір людини. Адреса вікна щоразу нова, тому пам'ять самого браузера не переживає перезапуску."""
+    with prefs_lock:
+        now = prefs()
+        now[str(body.get("key"))[:60]] = str(body.get("value"))[:2000]
+        VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = VIDEO_DIR / "prefs.tmp"
+        tmp.write_text(json.dumps(dict(list(now.items())[-100:]), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(VIDEO_DIR / "prefs.json")
+
+
+def page():
+    return PAGE.read_text(encoding="utf-8").replace("/*PREFS*/{}", json.dumps(prefs(), ensure_ascii=False).replace("<", "\\u003c"), 1).encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -105,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "forbidden"}, 403)
         try:
             if path == "/":
-                return self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
+                return self._send(page(), "text/html; charset=utf-8")
             if path == "/api/info":
                 return self._json({"voices": [{**{k: v.get(k) for k in ("id", "name", "about", "kind", "lang")}, "langs": [x for x in LANGS if speaks(v, x)], "native": [x for x in LANGS if speaks(v, x) and native(v, x)]} for v in studio.voices()], "langs": COUNTRIES, "best": {x: best(x) for x in LANGS}, "compare": list(PASSAGE), "aspects": list(SIZES), "models": MODELS,
                                    "formats": {k: v[0] for k, v in FORMATS.items()}, "pace": PACE, "regions": {k: v[0] for k, v in REGIONS.items()}, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
@@ -197,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.more_video(body.get("id"))
         if path == "/api/chat":
             return studio.say(body)
+        if path == "/api/prefs":
+            return keep_prefs(body)
         if path == "/api/revoice":
             return studio.revoice(body)
         if path == "/api/translate":
@@ -253,6 +281,19 @@ class Handler(BaseHTTPRequestHandler):
         raise VideoError("Невідома дія.")
 
 
+def dress():
+    """Назва й значок у Dock: без цього macOS показує ракету Python."""
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApplication, NSBundle, NSImage
+        info = NSBundle.mainBundle().localizedInfoDictionary() or NSBundle.mainBundle().infoDictionary()
+        info["CFBundleName"] = APP_NAME
+        NSApplication.sharedApplication().setApplicationIconImage_(NSImage.alloc().initWithContentsOfFile_(str(PAGE.with_name("icon.icns"))))
+    except Exception as e:
+        print(f"Значок не встановлено: {e}", flush=True)
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("VIDEO3D_PORT", 0))), Handler)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
@@ -264,6 +305,7 @@ def main():
             threading.Event().wait()
         try:
             import webview
+            dress()
             webview.create_window(APP_NAME, url, width=1320, height=880, min_size=(960, 620), text_select=True)
             webview.start()
         except ImportError:

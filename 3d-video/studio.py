@@ -1,4 +1,4 @@
-"""3D-відео: сценарій -> голос -> 3D-сцена, яку пише Claude -> рендер -> звук -> MP4."""
+"""Розріз: сценарій -> голос -> 3D-сцена, яку пише Claude -> рендер -> звук -> MP4."""
 import hashlib
 import json
 import os
@@ -94,7 +94,7 @@ def ffmpeg_exe():
     except Exception:
         exe = shutil.which("ffmpeg")
         if not exe:
-            raise VideoError("Не знайдено ffmpeg. Запустіть програму через «3D-відео.command».")
+            raise VideoError("Не знайдено ffmpeg. Запустіть програму через «Розріз.command».")
         return exe
 
 
