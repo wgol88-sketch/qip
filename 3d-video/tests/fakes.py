@@ -29,8 +29,17 @@ class M:
             yield SimpleNamespace(audio=np.interp(np.arange(0, len(a), .5), np.arange(len(a)), a), sample_rate=48000); return
         yield SimpleNamespace(audio=a)
 def load_model(name):
-    m = M(); m.name = name; return m
+    m = M(); m.name = name
+    S = SimpleNamespace; shape = S(shape=(2, 2))
+    def swap(items, strict):
+        assert [k for k, _ in items] == ["tfmr.model.x"]; m.name = "chatterbox-parambe-sv"
+    m.t3 = S(parameters=lambda: {"tfmr.model.x": shape, "tfmr.lm_head.weight": shape}, sanitize=lambda w: {"tfmr.model.x": w["tfmr.x"]}, load_weights=swap)
+    m.config, m.mtl_tokenizer = S(text_preprocessing="v3"), S(text_preprocessing="v3")
+    return m
 ''',
+    "mlx/__init__.py": "", "mlx/utils.py": "tree_flatten = lambda d: list(d.items())\n",
+    "mlx/core.py": "from types import SimpleNamespace as S\nload = lambda f: {'t3.tfmr.x': S(shape=(2, 2)), 've.y': S(shape=(1,))}\neval = lambda *a: None\n",
+    "huggingface_hub.py": "hf_hub_download = lambda repo, name: name\n",
     "mlx_audio/stt/utils.py": '''
 import os
 from types import SimpleNamespace
@@ -136,6 +145,9 @@ elif text.startswith("Check the titles and the description"):
 elif text.startswith("Write the numbers as words"):
     count("in-words" if "stay as they are written" in text else "in-voice")
     out = {"lines": [{"n": int(n), "said": t.replace("5000", "five thousand").replace("1854", "eighteen fifty-four")} for n, t in re.findall(r"^\[(\d+)\] (.*)$", text, re.M)]}
+elif text.startswith("Advertiser check"):
+    n = count("ads"); assert len(images) == 1; ids = [int(x) for x in re.findall(r"^FRAME (\d+):", text, re.M)]
+    out = {"frames": [{"frame": ids[0], "level": "replace", "kind": "watermark", "why": "Видно водяний знак"}, {"frame": ids[-1], "level": "look", "kind": "hate", "why": "Символ на тлі"}, {"frame": 999, "level": "replace", "kind": "death", "why": "x"}] if n == 1 else []}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 5
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}

@@ -69,7 +69,7 @@
   @media (prefers-reduced-motion:no-preference) { .btn, .ghost { transition:filter .15s; } } .btn:hover:not(:disabled) { filter:brightness(1.1); }
   .shot .pic { cursor:zoom-in; } .shot .b span { font-variant-numeric:tabular-nums; }
   .tabs { display:flex; background:#0f1012; border-radius:10px; padding:3px; } .tabs button { flex:1; border:0; background:none; color:var(--muted); font:inherit; padding:7px; border-radius:8px; cursor:pointer; } .tabs [aria-selected=true] { background:#2a2c32; color:var(--text); }
-  .chap { font-size:15px; margin:24px 0 10px; } .chap span { color:var(--muted); font-weight:400; margin-right:8px; font-variant-numeric:tabular-nums; } .weak { border-color:#b8862b; } .tag { color:var(--accent); }
+  .chap { font-size:15px; margin:24px 0 10px; } .chap span { color:var(--muted); font-weight:400; margin-right:8px; font-variant-numeric:tabular-nums; } .weak { border-color:#b8862b; } .risk { border-color:#d0453f; } .tag { color:var(--accent); }
   .wait { display:grid; place-items:center; color:var(--muted); font-size:12px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:5px; } .dot.ok { background:var(--ok); } .dot.bad { background:var(--err); }
   .wish { display:flex; flex-direction:column; gap:8px; width:100%; max-width:420px; } .result .side { flex:1; }
@@ -365,6 +365,20 @@ function bindYoutube(p) {
   if ($("ytUk")) $("ytUk").onclick = async () => { if (await ready()) run(() => api("cover", { id:p.id, translate:true })); };
   $("ytOwn").onclick = () => $("ytFile").click(); $("ytFile").onchange = () => { const f = $("ytFile").files[0]; if (f) run(async () => api("cover", { id:p.id, file:await upload(f) })); };
 }
+function adcheck(p) {
+  if (!p.video) return ""; const a = p.ads, dis = polling ? "disabled" : "";
+  if (!a) return p.dirty ? "" : `<section class="yt"><div class="line"><div><h2>Перевірка для монетизації</h2><span class="hint">Claude перегляне кадри готового відео: кров, тіла, оголеність, символіка ненависті, чужі логотипи.</span></div><button class="btn" id="adGo" ${dis}>Перевірити</button></div></section>`;
+  const red = a.items.filter(x => x.level === "replace"), auto = red.filter(x => !x.own), still = x => { const m = p.shots[x.shot].media; return m.photo ? `<img class="pic" src="${media("media/" + m.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + m.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`; };
+  return `<section class="yt"><div class="line"><div><h2>Перевірка для монетизації</h2><span class="hint">${a.items.length ? `Перевірено кадрів: ${a.count}. Замінити: ${red.length}, вирішити самому: ${a.items.length - red.length}.` : `Перевірено кадрів: ${a.count}. Ризикових не знайдено.`}${a.missed ? ` Не вдалося роздивитися: ${a.missed}.` : ""}${a.stale ? " Кадри змінилися: зберіть відео, перевірка пройде сама." : ""} Остаточно вирішує YouTube.</span></div>
+    ${auto.length && !a.stale ? `<button class="btn" id="adFix" ${dis}>Замінити червоні й зібрати відео</button>` : `<button class="ghost" id="adGo" ${dis || (p.dirty ? "disabled" : "")}>Перевірити ще раз</button>`}</div>
+    ${a.items.length ? `<div class="scenes">${a.items.map(x => `<div class="scene ${x.level === "replace" ? "risk" : "weak"}"><span class="num">${x.shot + 1}</span>${still(x)}<div class="b"><p><b>${x.level === "replace" ? "Замінити" : "Вирішіть самі"}: ${esc(x.kind)}.</b> ${esc(x.why)}</p><span class="hint">${Math.floor(x.start / 60)}:${String(Math.floor(x.start % 60)).padStart(2, "0")} · ${esc(x.text.slice(0, 90))}</span><button class="ghost" data-adshot="${x.shot}" ${dis}>Замінити</button><button class="ghost" data-adok="${x.shot}" ${dis}>Лишити</button></div></div>`).join("")}</div>` : ""}</section>`;
+}
+function bindAds(p) {
+  const go = action => async () => { if (await ready()) run(() => api("ads", { id:p.id, action })); };
+  if ($("adGo")) $("adGo").onclick = go("check"); if ($("adFix")) $("adFix").onclick = go("fix");
+  document.querySelectorAll("[data-adshot]").forEach(b => b.onclick = () => showShot(+b.dataset.adshot, true));
+  document.querySelectorAll("[data-adok]").forEach(b => b.onclick = async () => { try { p.ads = (await api("ads", { id:p.id, action:"ok", shot:+b.dataset.adok })).ads; renderDoc(); } catch (e) { alert(e.message); } });
+}
 function renderDoc() {
   const p = project, clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`, wish = $("wish")?.value || "";
   const pic = s => s.insert ? (s.still ? `<img class="pic" src="/api/file?id=${s.insert}&name=${s.still}&v=${p.built || 0}" alt="3D-сцена" loading="lazy">` : '<div class="pic wait">3D-сцена</div>')
@@ -381,11 +395,11 @@ function renderDoc() {
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">Claude звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
     ${p.voice?.length ? `<button class="ghost ${doubts(p) ? "alarm" : ""}" id="openFix">${doubts(p) ? `Перевірити голос: сумнівних речень ${doubts(p)}` : "Послухати й виправити голос"}</button>` : ""}
-    <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${p.fresh?.links?.length ? `<details class="script"><summary>Ще свіжі ролики до цих новин: ${p.fresh.links.length}</summary><p class="hint">Telegram віддає їх лише в застосунку. Відкрийте, збережіть і поставте в кадр через «Замінити».</p><ul>${p.fresh.links.map(x => `<li><b>${esc(x.chapter)}</b>: <a href="${/^https:/.test(x.page) ? esc(x.page) : "#"}" target="_blank" rel="noreferrer">${esc(x.name)}, ${clock(x.duration)}</a> <span class="hint">${esc(x.text)}</span></li>`).join("")}</ul></details>` : ""}${youtube(p)}
+    <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${p.fresh?.links?.length ? `<details class="script"><summary>Ще свіжі ролики до цих новин: ${p.fresh.links.length}</summary><p class="hint">Telegram віддає їх лише в застосунку. Відкрийте, збережіть і поставте в кадр через «Замінити».</p><ul>${p.fresh.links.map(x => `<li><b>${esc(x.chapter)}</b>: <a href="${/^https:/.test(x.page) ? esc(x.page) : "#"}" target="_blank" rel="noreferrer">${esc(x.name)}, ${clock(x.duration)}</a> <span class="hint">${esc(x.text)}</span></li>`).join("")}</ul></details>` : ""}${adcheck(p)}${youtube(p)}
     ${p.chapters.map((c, n) => { const list = p.shots.map((s, i) => [s, i]).filter(([s]) => s.ch === n); return `${c.title ? `<h3 class="chap">${c.start != null ? `<span>${clock(c.start)}</span>` : ""}${esc(c.title)}</h3>` : '<div style="height:14px"></div>'}
       <div class="scenes">${list.map(([s, i]) => `<div class="scene ${s.weak ? "weak" : ""}"><button class="num" data-num="${i + 1}" title="Додати кадр ${i + 1} в чат">${i + 1}</button>${pic(s)}<div class="b"><p>${esc(s.text)}</p><span class="hint">${clock(s.start)}${s.insert ? ' · <span class="tag">3D</span>' : ""}${s.graphic ? " · " + names[s.graphic] : ""}${s.weak ? " · <b>перевірте фото</b>" : ""}</span>
       ${s.insert || !("media" in s) || !s.media && !s.options.length && !p.ready ? "" : `<button class="ghost" data-shot="${i}">Замінити</button>`}</div></div>`).join("")}</div>`; }).join("")}`;
-  bindYoutube(p);
+  bindYoutube(p); bindAds(p);
   if ($("wScene") && threes.some(s => s.insert === scene)) $("wScene").value = scene;
   if ($("wish")) { $("wish").value = wish; $("change").onclick = async () => { if (await ready()) run(() => api("change", { id:$("wScene")?.value || three.insert, wish:$("wish").value }), () => { $("wish").value = ""; }); }; }
   if ($("resume")) $("resume").onclick = async () => { if (await ready()) run(() => api("resume", { id:p.id })); };

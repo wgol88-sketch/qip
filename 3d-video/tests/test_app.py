@@ -95,7 +95,7 @@ class Voices(App):
         ids = {v["id"]: v for v in info["voices"]}
         for lang, top in info["best"].items():  # радимо лише тих, для кого мова рідна
             self.assertTrue(lang == "uk" or all(lang in ids[i]["native"] for i in top), lang)
-        self.assertEqual((ids["preset:Ryan"]["native"], [i for i in ids if i.startswith("live:sv")]), (["en"], ["live:sv:vox", "live:sv:chatterbox"]))
+        self.assertEqual((ids["preset:Ryan"]["native"], [i for i in ids if i.startswith("live:sv")]), (["en"], ["live:sv:vox", "live:sv:parambe", "live:sv:chatterbox"]))
         self.assertEqual(sum(v["kind"] == "cast" for v in voices if "de" in v["langs"]), 6)
 
         # порівняння: теперішній голос і живий диктор на трьох моделях, однакова тривалість попри різну частоту
@@ -116,6 +116,12 @@ class Voices(App):
         self.assertEqual(self.wait()["error"], "")
         self.assertIn("VoxCPM2", (self.tmp / "state.models").read_text().split()[-1])
         self.assertTrue(self.call("/api/parts", part)["parts"][0]["ready"])
+
+        # шведська: мовна частина Chatterbox замінюється на навчену шведською
+        self.assertEqual(info["best"]["sv"][0], "live:sv:parambe")
+        self.call("/api/parts/record", {"text": "Fartyget lämnade hamnen.", "lang": "sv", "voice": "live:sv:parambe", "parts": [0]})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertIn("parambe", (self.tmp / "state.models").read_text().split()[-1])
 
         # сценарій частинами: записане слухається з іншою швидкістю й тоном без нового запису, а потім іде у відео
         body = {"text": "# One\nThe ship left the harbour at dawn. Nobody knew what was waiting outside.\n\n# Two\nThen the steel doors closed behind them.", "lang": "en", "voice": "preset:Ryan"}
@@ -394,6 +400,29 @@ class Spoken(unittest.TestCase):
 
 class Documentary(App):
     PORT = 8767
+
+    def test_ads(self):
+        """Після монтажу кадри перевіряються; ризиковий замінюється одним натисканням, решта вдруге не перевіряється."""
+        text = "# One\nThe wing of this aircraft is unusually strong and very long. The crew walks along the deck toward the machine.\n\n# Two\nThe engine starts and the propeller begins to turn slowly."
+        pid = self.call("/api/create", {"mode": "doc", "text": text, "title": "V", "lang": "en", "voice": "preset:Ryan", "visuals": "", "insert3d": ""})["id"]
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        view = lambda: self.call("/api/project?id=" + pid)
+        a = view()
+        red, soft = a["ads"]["items"]
+        self.assertEqual(((red["shot"], red["level"], red["kind"]), (soft["level"], soft["own"]), a["ads"]["stale"], a["ads"]["missed"]), ((0, "replace", "водяний знак"), ("look", False), False, 0), j["log"])
+        self.assertEqual([x["level"] for x in self.call("/api/ads", {"id": pid, "action": "ok", "shot": soft["shot"]})["ads"]["items"]], ["replace"])
+        self.call("/api/ads", {"id": pid, "action": "fix"})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        b = view()
+        self.assertEqual((b["ads"]["items"], b["ads"]["stale"], b["dirty"]), ([], False, False), j["log"])
+        ids = lambda p: [s["media"]["id"] for s in p["shots"]]
+        self.assertNotIn(ids(a)[0], ids(b))
+        self.assertEqual(ids(a)[1:], ids(b)[1:])
+        self.assertIn("Перевірка для монетизації: кадрів", " ".join(j["log"]))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/ads", {"id": pid, "action": "fix"})
 
     def test_revoice(self):
         """Сумнівне речення перезаписується окремо: решта звуку, кадрів і відео лишається тією самою."""

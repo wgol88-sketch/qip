@@ -20,7 +20,7 @@ CAST = [
 LIVE = Path(__file__).resolve().parent / "live"  # зразки голосів, з яких дозволено робити синтез (CC0)
 SPEAKERS = {"de": ("thorsten", "Торстен", "живий німецький диктор"), "en": ("joe", "Джо", "живий американець, низький голос"),
             "es": ("dave", "Давід", "живий іспанець, вимова Іспанії"), "sv": ("svensk", "Свен", "шведський голос із Національної бібліотеки Швеції")}
-MODELS_LIVE = [("vox", "VoxCPM2", "найновіша модель"), ("chatterbox", "Chatterbox", "інша модель"), ("qwen", "Qwen", "модель, що й у персонажів")]
+MODELS_LIVE = [("vox", "VoxCPM2", "найновіша модель"), ("parambe", "Parambe", "модель, навчена саме на шведській"), ("chatterbox", "Chatterbox", "інша модель"), ("qwen", "Qwen", "модель, що й у персонажів")]
 PASSAGE = {"de": "Samstag, der sechsundzwanzigste Dezember. Nach dem Ende der Waffenruhe wurde Kyjiw in der Nacht erneut angegriffen. Nach Angaben des Rettungsdienstes wurden dreizehn Menschen verletzt. "
                  "Moskau erklärt, man habe ein Heizkraftwerk getroffen. Unabhängig bestätigt ist das nicht.",
            "en": "The ship was only eight months old when the crew heard a sound like a cannon shot. Within minutes a crack had run across the deck and down both sides. Nobody had touched it, and the water was calm. So what breaks a steel hull in two?",
@@ -28,7 +28,7 @@ PASSAGE = {"de": "Samstag, der sechsundzwanzigste Dezember. Nach dem Ende der Wa
            "sv": "Fartyget var bara åtta månader gammalt när besättningen hörde en smäll som från en kanon. På några minuter löpte en spricka över däcket och ner längs båda sidorna. Ingen hade rört det, och vattnet var lugnt. Vad kan bryta ett skrov av stål mitt itu?"}  # той самий уривок різними голосами
 # Перші три для кожної країни. Універсальні голоси Qwen записані носіями англійської й китайської.
 BEST = {"de": ["live:de:vox", "cast:de:narrator", "cast:de:secret"], "en": ["live:en:vox", "cast:en:narrator", "preset:Ryan"],
-        "es": ["live:es:vox", "cast:es:narrator", "cast:es:host"], "sv": ["live:sv:vox", "cast:sv:narrator", "cast:sv:host"]}
+        "es": ["live:es:vox", "cast:es:narrator", "cast:es:host"], "sv": ["live:sv:parambe", "live:sv:vox", "cast:sv:narrator"]}
 ENGLISH = ("Ryan", "Aiden")
 
 
@@ -49,7 +49,7 @@ def live():
         if ref.exists() and text.exists():
             said = text.read_text(encoding="utf-8").strip()
             out += [{"id": f"live:{lang}:{key}", "name": f"{name} · {model}", "about": f"{about}, {what}", "kind": "live", "lang": lang, "engine": key, "ref_audio": str(ref), "ref_text": said, "ref_lang": lang}
-                    for key, model, what in MODELS_LIVE if key != "qwen" or ENGINES.get(lang, "qwen") == "qwen"]
+                    for key, model, what in MODELS_LIVE if (key != "qwen" or ENGINES.get(lang, "qwen") == "qwen") and (key != "parambe" or lang == "sv")]
     return out
 
 

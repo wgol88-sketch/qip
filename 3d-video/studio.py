@@ -11,6 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
+from adcheck import AdMixin
 from brain import MODELS, Brain, BrainError, list_, obj, text_
 from style import join_abbr
 from docstudio import DocMixin
@@ -158,7 +159,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin, SpokenMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin, SpokenMixin, AdMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
@@ -655,6 +656,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         """Кожен крок зберігається, тому «Продовжити» починає з місця зупинки."""
         if p.get("mode") == "doc":
             made = self.run_doc(p)
+            self.auto_ads(p)
             self.auto_package(p)
             return made
         if "words" not in p:

@@ -243,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.revoice(body)
         if path == "/api/translate":
             return studio.translate(body)
+        if path == "/api/ads":
+            return studio.ads(body)
         if path == "/api/shot":
             return studio.edit_shot(body)
         if path == "/api/keys":

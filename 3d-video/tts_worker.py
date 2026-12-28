@@ -24,6 +24,7 @@ MODELS = {
     "design": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
     "clone": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16",
     "multi": "mlx-community/chatterbox-multilingual-v3",  # шведська: Qwen3-TTS її не знає
+    "parambe": ("Parambe/Chatterbox-Swedish-Parambe-V1", "parambe_swedish_v1.safetensors"),  # шведське донавчання Chatterbox v2
     "vox": "mlx-community/VoxCPM2-8bit",
     "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16",
 }
@@ -175,6 +176,31 @@ class Chatterbox:
         return sound(self.model.generate(text, lang_code=lang, ref_audio=ref, exaggeration=0.5, cfg_weight=0.5 if native else 0.0), "Chatterbox")
 
 
+class Parambe(Chatterbox):
+    """Chatterbox, у якого мовна частина (T3) навчена на сотнях годин шведської. Решта моделі та сама."""
+
+    def __init__(self):
+        super().__init__()
+        emit("log", text="Завантажую шведську модель Parambe (першого разу близько 3,2 ГБ)…")
+        import mlx.core as mx
+        from huggingface_hub import hf_hub_download
+        from mlx.utils import tree_flatten
+        weights = {k[3:]: v for k, v in mx.load(hf_hub_download(*MODELS["parambe"])).items() if k.startswith("t3.")}
+        t3 = self.model.t3
+        weights, want = t3.sanitize(weights), dict(tree_flatten(t3.parameters()))
+        # lm_head у цій моделі не вживається, його немає і в основній
+        wrong = [k for k in want if k != "tfmr.lm_head.weight" and (k not in weights or weights[k].shape != want[k].shape)]
+        if wrong:
+            raise RuntimeError(f"Модель Parambe не підходить до цієї версії Chatterbox: {wrong[0]}.")
+        t3.load_weights(list(weights.items()), strict=False)
+        mx.eval(t3.parameters())
+        # її вчили на тексті малими літерами, як у Chatterbox v2; основна модель версії 3 розрізняє великі
+        self.model.config.text_preprocessing = self.model.mtl_tokenizer.text_preprocessing = "legacy"
+
+
+CLONERS = {"chatterbox": Chatterbox, "parambe": Parambe}
+
+
 class Vox:
     def __init__(self):
         emit("log", text="Завантажую VoxCPM2 (першого разу близько 3,2 ГБ)…")
@@ -231,8 +257,8 @@ def job_speak(job):
         nonlocal make, whisper
         if voice["kind"] == "say":
             make = lambda text, path: say(text, voice.get("speaker"), path)
-        elif job.get("engine") == "chatterbox":
-            multi = Chatterbox()
+        elif job.get("engine") in CLONERS:
+            multi = CLONERS[job["engine"]]()
             make = lambda text, path: multi.speak(text, lang, voice["ref_audio"], voice.get("ref_lang") == lang)
         elif job.get("engine") == "vox":
             vox = Vox()
@@ -317,8 +343,9 @@ def job_samples(job):
         done += 1
         if v["kind"] == "say":
             audio = say(job["sample"], v["speaker"], Path(v["out"]).with_suffix(".part.wav"))
-        elif (v.get("engine") or job.get("engine")) == "chatterbox":
-            audio = use("multi", Chatterbox).speak(job["sample"], job["lang"], v["ref_audio"], v.get("ref_lang") == job["lang"])
+        elif (v.get("engine") or job.get("engine")) in CLONERS:
+            name = v.get("engine") or job["engine"]
+            audio = use(name, CLONERS[name]).speak(job["sample"], job["lang"], v["ref_audio"], v.get("ref_lang") == job["lang"])
         elif v.get("engine") == "vox":
             audio = use("vox", Vox).speak(job["sample"], v["ref_audio"])
         elif v["kind"] == "cast":
@@ -338,8 +365,8 @@ def job_compare(job):
             if v["engine"] == "vox":
                 model = Vox()
                 make = lambda text: model.speak(text, v["ref_audio"])
-            elif v["engine"] == "chatterbox":
-                model = Chatterbox()
+            elif v["engine"] in CLONERS:
+                model = CLONERS[v["engine"]]()
                 make = lambda text: model.speak(text, job["lang"], v["ref_audio"], v.get("ref_lang") == job["lang"])
             else:
                 model = Qwen(v["kind"])
