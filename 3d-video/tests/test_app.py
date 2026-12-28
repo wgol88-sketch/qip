@@ -450,6 +450,22 @@ class Documentary(App):
         self.assertTrue(any((x.get("media") or {}).get("id", "").startswith("archive-old-film-") for x in p["shots"]), j["log"])
         self.assertIn("reel-match", (self.tmp / "state.claude").read_text())
 
+    def test_manner(self):
+        told = "\n".join(f"0:{n:02d}{n} секундThe keeper opens the {w} door and listens. [музика]" for n, w in enumerate(["first", "iron", "old", "small"] * 6))
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/manners/learn", {"text": "too short"})
+        self.call("/api/manners/learn", {"text": told + "\nNearly 5000 people wake up below the flight deck."})
+        r = self.wait()["result"]
+        self.assertEqual((r["manners"][0]["name"], r["manners"][0]["learned"]), ("Тиха манера", ["Починає зі звуку"]))
+        self.assertNotIn("source", r["manners"][0])
+        self.call("/api/script", {"mode": "doc", "topic": "Secret base", "lang": "en", "format": "secret", "seconds": 300, "manner": r["manner"], "subscribe": "two"})
+        s = self.wait()["result"]
+        self.assertEqual(s["holes"], [{"chapter": 2, "quote": "HOLE two", "why": "Тут нудно"}])
+        said = (self.tmp / "state.claude").read_text().split("\n")
+        self.assertEqual((said.count("with-manner"), said.count("hole-fixed")), (3, 1))
+        self.assertEqual(said.count("copied"), 3)
+        self.assertEqual([bool(m.get("ready")) for m in self.call("/api/manners/drop", {"id": r["manner"]})["manners"]], [True] * 3)
+
     def test_long_video(self):
         limit = self.tmp / "state.limit"
         limit.touch()

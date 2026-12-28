@@ -15,6 +15,7 @@ import reel
 import official
 from brain import BrainError
 from docbrain import DocBrain
+from manners import SUBSCRIBE
 from render import ENCODE
 from style import PACE
 from sound import write_bed  # noqa: F401  (потрібен студії)
@@ -199,6 +200,9 @@ class DocMixin:
         want = [body["topic"].strip()[:500], body["lang"], body["seconds"], body.get("format"), (body.get("notes") or "").strip()[:1000], body.get("insert3d") == "all"]
         first = bool(body.get("reel")) and not want[5]  # спершу плівка, потім текст
         want += ["reel"] if first else []
+        manner, subscribe = self.manner(body.get("manner")), SUBSCRIBE.get(body.get("subscribe"), 0)
+        want += [f"manner {manner['id']}"] if manner else []
+        want += [f"subscribe {subscribe}"] if subscribe else []
         f = VIDEO_DIR / "draft_doc.json"
         try:
             draft = json.loads(f.read_text(encoding="utf-8"))
@@ -218,7 +222,7 @@ class DocMixin:
             if self.cancelled.is_set():
                 from studio import VideoError
                 raise VideoError("Зупинено.")
-        s = brain.write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save, want[5], reel=reel.listing(items))
+        s = brain.write_doc(want[0], want[1], LANGS[want[1]][0], want[2] / 60, want[3], want[4], self.stage, draft, save, want[5], reel=reel.listing(items), manner=manner, subscribe=subscribe)
         s["format"] = want[3] or ""
         s["reel"], s["moments"] = reel.keep(items, VIDEO_DIR / "reels"), len(items)
         (VIDEO_DIR / "last_script.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")

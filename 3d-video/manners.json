@@ -1,0 +1,71 @@
+[
+ {
+  "learned": [
+   "Починати з конкретної сцени, яка суперечить офіційній версії, і одразу ставити одне головне запитання.",
+   "Зупиняти сцену перед самою дією, коротко пояснювати передісторію й повертатися в ту саму мить.",
+   "Просити запам'ятати дрібну деталь, а згодом повертати її з новим значенням.",
+   "Пояснювати складне через невдачу, запитання, наочну перевірку і простий висновок.",
+   "Перетворювати числа на частки й порівняння та одразу казати, що вони означають.",
+   "Завершувати кожну частину поворотом або новим запитанням, яке веде далі.",
+   "Чергувати небезпечні епізоди з тихою щоденною працею, холодом і втомою.",
+   "У фіналі підбивати ціну подій, прямо відповідати на перше запитання й давати власну оцінку."
+  ],
+  "weak": "Не варто переймати довгі переліки імен, дат, моделей техніки й нагород у другій половині, повтори тих самих подробиць і надто часті посилання на джерела, бо вони гальмують розповідь і розмивають напругу.",
+  "measured": {
+   "words": 4604,
+   "average": 13.5,
+   "short": 29,
+   "questions": 3
+  },
+  "rules": "- In the first two sentences, show one concrete, dated scene in the present tense, then set beside it a flat fact that makes the scene seem impossible.\n- In sentences three to six, give the official version, stack two or three physical details that contradict it, and turn the clash into one short question; promise that the answer is not where the listener expects it.\n- Right after the promise, drop into a precise hour and place just before the action; build it with one bodily sensation, one odd visible object and one delay that keeps everyone waiting.\n- Within the first scene, plant two or three small objects or details and briefly ask the listener to remember them; bring each back later with a changed meaning, the last one near the end.\n- Mention early, in a neutral tone, a small last-minute choice that affects one person; move on at once and reveal its consequence only when the action peaks several minutes later.\n- Stop the opening scene on the brink of action, ask how these people got here, and jump back a stated length of time; keep the background to a chain of short dated steps, then return to the same moment and let it go.\n- Build a hard explanation as a sequence: the naive assumption, the fact that breaks it, the question a sceptical listener would ask, then the evidence item by item, ending with one plain sentence on what it means.\n- When a technical cause matters, let a failure raise the question first, leave it open through a stretch of daily life, then answer it with a physical test or found object the listener can picture.\n- Turn every important number into a share, a ratio or a before-and-after comparison, and follow it with a sentence on its consequence; after a chaotic episode, give a short tally of who and what remains.\n- Introduce each person at the moment they act, with one human detail such as age, former occupation or a personal request; follow the fates of a group one at a time and save the least likely survival for last.\n- Alternate high-tension episodes with quiet routine: repeated chores, cold, tools, hands and waiting; use the routine to show what the big events depend on.\n- End each part with a turn: a short sentence that undercuts the success just told, a new unanswered question, or an event arriving from an unexpected direction; open the next part by picking up that same thread.\n- Repeat the central contradiction as a short, dry refrain after each event that strains it, so that irony grows without jokes; give the main question a partial answer around two thirds in and the full one only at the end.\n- Where sources disagree, tell both versions in a sentence each, say what they share, and move on; use this to earn trust at dramatic points, not for every minor figure.\n- Set the rhythm by following two or three medium factual sentences with one very short one that lands the meaning; address the listener directly only at hinges, through a question, a reminder or a shared 'we'.\n- Place one brief request for a like about a quarter in, right before the postponed action resumes; close by tracing what became of the people, counting gains and costs, answering the opening question outright, giving a personal verdict with its reason, and only then asking for a comment and subscription in one sentence.",
+  "id": "ready-paradox",
+  "name": "Розслідування одного парадокса",
+  "ready": true
+ },
+ {
+  "learned": [
+   "Починати з дати й живої картини втрати, а потім ставити одне головне питання.",
+   "Вести через усю історію один образ, який у кожній частині змінює свою роль.",
+   "На початку залишати деталь із проханням запам'ятати її, а пізніше повертати з новим змістом.",
+   "Закінчувати частину новою проблемою, щоб слухач хотів почути наступну.",
+   "Пояснювати великі числа через тіло, тварин, вантажівки або звичайні ціни.",
+   "Розповідати легенду, перевіряти її документами й пояснювати, чому люди в неї вірять.",
+   "Перед найтяжчою частиною попереджати про зміну тону й говорити просто та тихо.",
+   "Просити підписатися один раз, ближче до кінця, і одразу повертатися до останньої сцени."
+  ],
+  "weak": "Не варто наслідувати густі переліки дат, імен і розмірів у середині, бо вони гальмують розповідь і ховають головну лінію.",
+  "measured": {
+   "words": 2739,
+   "average": 10.1,
+   "short": 46,
+   "questions": 0
+  },
+  "rules": "- Open with a bare date or time stamp as a fragment, then one present-tense image of something being lost or changed; name the place and the actor by the third sentence.\n- Within the first five or six sentences, state a reversal (what always happened before will not happen this time), then ask one central question built on a paradox, and in one line say what the listener will get to see or learn.\n- After the opening, jump far back to the oldest cause, usually a natural or physical condition, and explain it slowly before returning to the dramatic moment.\n- Choose one physical force or object as the spine of the whole story and change its role in each part: protection, threat, resource, obstacle, attraction. Announce each change in a short plain sentence.\n- In the first third, plant two or three details (a phrase from a document, a sign, a building) and tell the listener briefly to remember them or that they will return. Pay each off later in a changed meaning, one mid-story and the biggest near the end.\n- End each part with a short sentence that opens the next problem: a solution that creates a new difficulty, a 'but first' obstacle, or a hint that the calm will not last. Avoid neutral chapter announcements.\n- Build a hard explanation as a chain: the problem in one line, why the obvious way fails, who was given the task, what was physically done step by step, then one visible result such as what could now fit, pass or stand there.\n- Make numbers graspable by placing them beside a body, an animal, a familiar field, a count of vehicle loads or an everyday price. Give the comparison right after the figure, and keep only figures that prove scale, cost or speed.\n- When a popular legend exists, tell it in one or two sentences, say what the records show instead, then explain why people wanted to believe it. Use this at points where motive or authorship is in question.\n- Bring in a named eyewitness or minor worker every few minutes, with one concrete act or observation. Let one observer return later so the listener can measure what has changed.\n- Give each era one smell, sound or touch tied to its daily work, placed after a run of facts. Let a sound that defined one era fall silent when the next begins.\n- Before the darkest section, tell the listener in one sentence that the tone is changing. Then use short, unadorned sentences, small domestic details and prices, with no jokes and no commentary.\n- Keep humour dry and rare: a one-line remark after a stubborn fact or failed plan, never inside suffering.\n- Alternate two or three medium factual sentences with one very short sentence that delivers the verdict or turn. Use balanced contrasts for these verdicts, and address the listener directly only a few times.\n- Place a single request to subscribe or share in the last tenth, straight after the main question is answered. Tie it to the story's theme in one sentence, give a modest reason, and go directly back to a final scene.\n- End by returning to the place or loss from the opening as it is today, then compress the whole journey into a few short images and close on a recurring event that echoes the spine, without a moral or a goodbye.",
+  "id": "ready-chronicle",
+  "name": "Літопис із наскрізним образом",
+  "ready": true
+ },
+ {
+  "learned": [
+   "Починати з точного часу, місця і звичайної дії, а потім показати неможливий факт.",
+   "На початку обіцяти три дивні відкриття й розкривати їх поступово, аж до фіналу.",
+   "Вести всю розповідь однією подорожжю, пояснюючи кожну деталь тоді, коли вона потрібна.",
+   "Робити так, щоб кожне розв'язання створювало наступну проблему й тягнуло слухача далі.",
+   "Пояснювати складне через потребу, побутове порівняння, кілька малих кроків і видимий результат.",
+   "Поруч із великим числом ставити знайомий предмет або звичний жест.",
+   "Після технічного уривка повертатися до людей: що вони чують, відчувають або не помічають.",
+   "Завершувати поверненням до предмета з початку та одним легким особистим запитанням."
+  ],
+  "weak": "Не варто наслідувати перевантаження цифрами й технічними деталями, різкі переходи без зв'язки та затягнутий довідковий блок після кульмінації, який послаблює фінал.",
+  "measured": {
+   "words": 3612,
+   "average": 13.4,
+   "short": 21,
+   "questions": 3
+  },
+  "rules": "- Open in the present tense with an exact time, a real place and one anonymous person doing an ordinary action; by the third or fourth sentence give a plain fact that seems impossible, and leave it unexplained for the moment.\n- Still in the opening, stack two or three sharp contrasts (comfort inside against hostility outside, cold against heat), then reveal something happening nearby that the people in the scene never notice.\n- Close the opening with two concrete 'how' or 'why' questions and a short list of three promised discoveries, each worded as an odd object or event rather than a topic; add one guessing challenge with a hint that rules out the obvious answer.\n- Hang the whole story on one continuous journey or process from start to finish, and explain each part only at the moment the journey needs it, so that explanation always feels like movement.\n- Stagger the answers to the opening promises: the first after roughly a quarter to a third of the text, others around the middle, the guessing challenge past the middle, and the most impressive feat near the end. Drop a small reminder before each answer.\n- Link parts by consequence: let each solution create the next difficulty, and end a section on that new trouble or on a short 'but not yet' line that delays the expected payoff.\n- Build every hard explanation in the same order: the need, why the usual way fails, an everyday comparison, the mechanism in two to four small steps, then the visible result. Introduce one new idea per sentence.\n- Before a counterintuitive mechanism, state what an ordinary person would expect; then overturn it in one short sentence and explain why.\n- Follow every important number at once with a human-scale equivalent: a household object, a familiar vehicle, a multiple of something known, or what happens during a small everyday gesture. Avoid more than two bare figures in a row.\n- After each dense technical stretch of about five to eight sentences, return to people: what they feel, hear, touch, eat or fail to notice while the hidden work goes on.\n- Place one small true anecdote with a named person, a date and a humble object right after the explanation it proves, so that the abstract effect becomes something one could hold.\n- Put the danger section after the midpoint, once the listener understands the system and feels calm; ask what was feared most, then give three threats in order, each with its consequence and its safeguard, and close with the one thing that protected against all of them.\n- Use mostly sentences of 8-16 words, and break the run with a very short one at a turn or verdict. Prefer active verbs, and let objects act as characters that push, demand, choke or cool.\n- Keep humour dry and rare: one light understatement or homely comparison at the end of a tense or technical passage, never in the middle of an explanation.\n- Address the listener directly only at hinges: the opening invitation, the guessing challenge and the final question. Allow two or three brief first-person judgements across the text, each naming what is most beautiful or surprising and why.\n- After the journey ends, run the earlier mechanisms briefly in reverse, count the cost, show two or three record feats, explain the decline and glance at the future. Finish by returning to an object from the opening, state in one line how all the parts depended on each other, and ask for a comment through one easy personal question, with no request to subscribe interrupting the story.",
+  "id": "ready-journey",
+  "name": "Одна подорож із загадками",
+  "ready": true
+ }
+]

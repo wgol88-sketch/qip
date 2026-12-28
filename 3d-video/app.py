@@ -137,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"voices": [{**{k: v.get(k) for k in ("id", "name", "about", "kind", "lang")}, "langs": [x for x in LANGS if speaks(v, x)], "native": [x for x in LANGS if speaks(v, x) and native(v, x)]} for v in studio.voices()], "langs": COUNTRIES, "best": {x: best(x) for x in LANGS}, "compare": list(PASSAGE), "aspects": list(SIZES), "models": MODELS,
                                    "formats": {k: v[0] for k, v in FORMATS.items()}, "pace": PACE, "regions": {k: v[0] for k, v in REGIONS.items()}, "docFormats": {k: v[0] for k, v in ALLOWED.items()},
                                    "keys": sorted(studio.keys())})
+            if path == "/api/manners":
+                return self._json({"manners": studio.manners()})
             if path == "/api/update":
                 return self._json(update.look())
             if path == "/api/claude":
@@ -195,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"Внутрішня помилка: {e}"}, 500)
 
     def _act(self, path, body):
-        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat", "/api/translate"):
+        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat", "/api/translate", "/api/manners/learn"):
             if not find_claude():
                 raise VideoError("Спершу встановіть Claude Code: кнопка «Claude» вгорі.")
         if path == "/api/script":
@@ -230,6 +232,11 @@ class Handler(BaseHTTPRequestHandler):
             return studio.say(body)
         if path == "/api/update":
             return renew(body.get("name"))
+        if path == "/api/manners/learn":
+            studio.check_manner(body)  # помилку видно одразу
+            return studio.start(None, studio.learn_manner, body)
+        if path == "/api/manners/drop":
+            return studio.drop_manner(body.get("id"))
         if path == "/api/prefs":
             return keep_prefs(body)
         if path == "/api/revoice":

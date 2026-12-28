@@ -175,7 +175,8 @@ Write `title`, `angle`, `facts` and `written` in Ukrainian.""",
         return [t for t in topics if t["sources"]]  # без справжнього джерела тему не радимо
 
     # ---------- сценарій ----------
-    def write_script(self, topic, lang, language, seconds, fmt, notes, stage):
+    def write_script(self, topic, lang, language, seconds, fmt, notes, stage, manner=None, subscribe=0):
+        from manners import copied, cta, manner_rules
         words = round(seconds * pace(lang))
         stage("Шукаю факти")
         source = obj(title=text_(), url=text_())
@@ -204,16 +205,16 @@ Verified facts, the only ones you may state as fact:
 The whole video is one 3D animation of objects, mechanisms and simple figures, so every sentence must describe something that can be built and moved.
 {CLEAR}
 {SHORT_CRAFT}
-If the facts say something is only possible or disputed, choose wording that is true without a detour.
+{manner_rules(manner)}If the facts say something is only possible or disputed, choose wording that is true without a detour.
 The first sentence must make a stranger stop scrolling: a concrete situation or contradiction, not a greeting or a promise.
-Each part creates a question that the next one answers. The last line lands the payoff.
+Each part creates a question that the next one answers. The last line lands the payoff.{" After it: " + cta(language, True) if subscribe else ""}
 Length: about {words} words, never above {round(words * 1.1)}. Numbers as a narrator would read them.""",
                          obj(idea=text_("the one thing the viewer will understand, one plain sentence"), steps=list_(text_("one link of the chain: what is seen and what it causes; 3-5 in all")), titles=list_(text_(f"honest, curiosity-driven title in {language}; give 3")), plot=text_("the storyline in 2-3 sentences, in Ukrainian"),
                              script=text_("the narration"), description=text_(f"2-3 sentence video description in {language}")))
         text = draft["script"].strip()
 
         stage("Хуманайзер: прибираю машинний стиль")
-        text, before, left = self.humanize(writer, text, lang, words, facts)
+        text, before, left = self.humanize(writer, text, lang, words, facts, extra=[f"copied word for word from another author, say it in a completely different way: {x}" for x in copied(text, manner.get("source", ""))[:10]] if manner else ())
         self.log(f"Хуманайзер: зауважень було {before}, лишилося {left and len(left) or 0}.")
 
         stage("Перевіряю факти")
@@ -227,29 +228,30 @@ Length: about {words} words, never above {round(words * 1.1)}. Numbers as a narr
         known = {u.rstrip("/") for u in seen}
         return [s for s in listed if s["url"].startswith("http") and (not known or s["url"].rstrip("/") in known)]
 
-    def humanize(self, writer, text, lang, words, facts, rounds=2):
+    def humanize(self, writer, text, lang, words, facts, rounds=2, extra=()):
         """Повертає (текст, скільки було зауважень, що лишилося)."""
         before = robotic(text, lang)
         for _ in range(rounds):
             issues = robotic(text, lang)
-            found = "\n".join("- " + i for i in issues) or "- none found automatically; judge by ear"
+            found = "\n".join("- " + i for i in [*issues, *extra]) or "- none found automatically; judge by ear"
             new = self.ask(writer, f"""Edit this narration so it sounds like one particular person telling a story aloud, not like generated text.
 Problems found:
 {found}
 
-Keep every fact, name, number and the order of events. Add no new facts. Keep the questions that open a new part, the riddles still waiting for an answer and the everyday comparisons.
+Keep every fact, name, number and the order of events. Add no new facts. Keep the questions that open a new part, the riddles still waiting for an answer the everyday comparisons and any sentence that invites the viewer to subscribe. To repair a weak spot named above you may cut a sentence or change the order inside this text.
 Mix short and longer sentences the way speech does. Prefer plain verbs and concrete nouns. Remove filler, slogans,
 rhetorical "not X but Y", neat groups of three, and anything a narrator would stumble over. Do not add fake slang or errors.
 Length: about {words} words.
 
 Narration:
 {text}""", obj(script=text_("the edited narration")))["script"].strip()
-            extra = numbers(new) - numbers(text) - numbers(facts)
-            if extra:
-                self.log(f"⚠️ Хуманайзер додав числа, яких не було ({', '.join(sorted(extra))}). Лишаю попередній варіант.")
+            made_up = numbers(new) - numbers(text) - numbers(facts)
+            if made_up:
+                self.log(f"⚠️ Хуманайзер додав числа, яких не було ({', '.join(sorted(made_up))}). Лишаю попередній варіант.")
                 break
             if len(robotic(new, lang)) <= len(issues):
                 text = new
+            extra = ()
             if not robotic(text, lang):
                 break
         return text, len(before), robotic(text, lang)
@@ -257,7 +259,7 @@ Narration:
     def verify(self, text, facts):
         """Звіряє текст із фактами. Повертає (текст після правок, зауваження)."""
         check = self.ask("You are a strict fact checker.", f"""Compare the narration with the research notes. List every checkable claim that the notes do not support or that they contradict.
-Ignore opinions and obvious general knowledge. If a claim is wrong or unsupported and a small edit fixes it, give the corrected full narration in `fixed`, changing nothing else; otherwise repeat the narration there.
+Ignore opinions, obvious general knowledge and sentences that invite the viewer to subscribe. If a claim is wrong or unsupported and a small edit fixes it, give the corrected full narration in `fixed`, changing nothing else; otherwise repeat the narration there.
 
 Research notes:
 {facts}

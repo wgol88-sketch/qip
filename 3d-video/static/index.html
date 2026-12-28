@@ -96,6 +96,8 @@
       <div><label class="t" for="secs">Тривалість</label><select id="secs"></select></div></div>
     <div class="row"><div><label class="t" for="lang">Мова відео</label><select id="lang"></select></div>
       <div><label class="t" for="aspect">Кадр</label><select id="aspect"></select></div></div>
+    <div class="row"><div><div class="head"><label class="t" for="manner">Манера</label><button class="link" id="openManner">Навчити</button></div><select id="manner"></select></div>
+      <div><label class="t" for="subscribe">Заклик підписатися</label><select id="subscribe"><option value="">Без заклику</option><option value="one">Один раз</option><option value="two">У середині й у кінці</option></select></div></div>
     <div><label class="t" for="notes">Побажання до сценарію (необов'язково)</label><input type="text" id="notes" placeholder="Почати з аварії, без жартів"></div>
     <label class="check" id="reelBox"><input type="checkbox" id="reel"><span>Спершу знайти архівні плівки, а текст писати під них</span></label>
 <div id="insertBox"><label class="t" for="visuals">Кадри з архівів</label><select id="visuals"><option value="mostly">Переважно відео</option><option value="">Фото й відео порівну</option><option value="video">Лише відео</option></select><div style="height:12px"></div><label class="t" for="insert3d">3D-сцени у відео</label><select id="insert3d"><option value="">Без 3D</option><option value="one">Одна: механізм у розрізі</option><option value="third">Близько третини відео</option><option value="half">Близько половини відео</option><option value="most">Майже все, решта карта й фото</option><option value="all">Усе в 3D, без фото</option></select><div class="hint" id="insertHint"></div></div>
@@ -189,6 +191,16 @@
   <div id="yList"></div>
   <div class="row"><button class="ghost" id="yAll">Озвучити все</button><button class="ghost" data-close>Закрити</button></div>
   <div class="hint" id="yMsg" role="status"></div>
+</div></div>
+
+<div class="modal" id="mManner"><div class="box" style="width:680px">
+  <h2>Навчити програму манері автора</h2>
+  <div class="hint">Вставте текст відео, яке добре тримає увагу. Можна кілька текстів підряд, навіть різних авторів. Розшифровку з YouTube вставляйте як є, час програма прибере сама. Claude візьме прийоми, а не чужі слова й факти.</div>
+  <div><label class="t" for="aText">Текст або кілька текстів</label><textarea id="aText" rows="9"></textarea><div class="hint" id="aCount"></div></div>
+  <div><label class="t" for="aName">Назва манери (необов'язково)</label><input type="text" id="aName" maxlength="60" placeholder="Спокійна розповідь із загадками"></div>
+  <div class="row"><button class="btn" id="aGo">Вивчити</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="hint" id="aMsg" role="status"></div>
+  <div id="aList"></div>
 </div></div>
 
 <div class="modal" id="mUpdate"><div class="box">
@@ -488,6 +500,7 @@ async function poll() {
     $("job").hidden = !j.running && !j.error; $("stop").hidden = !j.running; const quiet = j.running && j.idle > 120 ? Math.floor(j.idle / 60) : 0; $("stage").textContent = j.running ? text + (quiet ? ` · без змін ${quiet} хв` : "") : "Не вдалося завершити"; $("jobErr").textContent = j.error || (quiet >= 15 ? "Довго немає змін. Натисніть «Зупинити», відкрийте проєкт і натисніть «Продовжити»: зроблене збережено." : "");
     j.total ? ($("bar").max = j.total, $("bar").value = j.done) : $("bar").removeAttribute("value"); $("bar").hidden = !j.running;
     $("log").textContent = j.log.join("\n"); $("go").disabled = $("write").disabled = j.running; $("vMsg").textContent = $("shMsg").textContent = $("lMsg").textContent = $("yMsg").textContent = j.running ? text + "…" : j.error;
+    $("aGo").disabled = j.running; if ($("mManner").classList.contains("on") && (j.running || j.error)) $("aMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mTry").classList.contains("on")) lockTry(j.running); if ($("mFix").classList.contains("on")) $("fMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mCompare").classList.contains("on")) $("cmpGo").disabled = j.running, $("cmpMsg").textContent = j.running ? text + "…" : j.error;
     if ($("mListen").classList.contains("on")) $("lAll").disabled = j.running, $("lList").querySelectorAll("[data-play]").forEach(b => b.disabled = j.running && !readySamples.includes(b.dataset.play));
@@ -511,6 +524,7 @@ function showScript() {
   const list = a => `<ul>${a.map(x => `<li>${x}</li>`).join("")}</ul>`, safe = u => /^https?:/.test(u) ? esc(u) : "#";
   $("view").innerHTML = `<div class="script"><div class="head"><h2>${esc(s.topic)}</h2><button class="ghost" data-shut>✕ Закрити</button></div><span class="hint">${s.words} слів, приблизно ${dur(s.seconds)}. Виділіть мишкою речення чи абзац, і з'явиться кнопка «Перекласти».</span>
     <h3>Сюжет</h3><div>${esc(s.plot)}</div>
+    ${s.holes?.length ? `<h3>Де глядач міг піти</h3><p class="hint">Claude прослухав текст як глядач. Ці місця передано редактору на переробку.</p>${list(s.holes.map(h => `Розділ ${h.chapter}: ${esc(h.why)}`))}` : ""}
     <h3>Назва відео</h3><div class="titles">${s.titles.map((t, i) => `<div class="pick" data-tr="t${i}"><button class="ghost" data-title="${esc(t)}">Обрати</button><span>${esc(t)}</span></div>`).join("")}</div>
     <div class="line2"><h3>Сценарій</h3><button class="ghost" id="ukAll">Показати переклад</button></div>${s.moments ? `<p class="hint">Текст написано під архівні плівки: ${s.moments} готових моментів.</p>` : ""}<div class="body">${s.script.split(/\n+/).filter(x => x.trim()).map((x, i) => `<p data-tr="p${i}">${esc(x)}</p>`).join("")}</div>
     <h3>Хуманайзер</h3>${s.style_left.length ? list(s.style_left.map(esc)) : "<div>Зауважень немає.</div>"}
@@ -625,10 +639,27 @@ $("nFind").onclick = async () => {
   run(() => api("news", { regions, seconds:+$("nSecs").value, model:$("model").value }), showNews);
 };
 function takeScript(s, start) { script = s; title = s.titles[0] || ""; $("text").value = s.script; $("text").oninput(); $("lang").value = s.lang; fillVoices($("voice").value); setMode(s.mode || "3d"); if (s.format === "news") { $("caps").checked = true; $("insert3d").value = ""; $("visuals").value = ""; $("insert3d").onchange?.(); } showScript(); if (start) $("go").click(); }
+let manners = [];
+function fillManners(pick) {
+  const want = pick ?? localStorage.getItem("manner") ?? ""; options($("manner"), [["", "Звичайна"], ...manners.map(m => [m.id, m.name])]);
+  $("manner").value = manners.some(m => m.id === want) ? want : ""; localStorage.setItem("manner", $("manner").value);
+  $("aList").innerHTML = manners.map(m => `<details${m.id === pick ? " open" : ""}><summary>${esc(m.name)}</summary><ul>${m.learned.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${m.weak ? `<div class="hint">Не наслідуємо: ${esc(m.weak)}</div>` : ""}<div class="hint">У середньому ${String(m.measured.average).replace(".", ",")} слова в реченні, коротких речень ${m.measured.short}%.</div>${m.ready ? "" : `<button class="ghost" data-drop="${esc(m.id)}">Видалити манеру</button>`}</details>`).join("");
+  $("aList").querySelectorAll("[data-drop]").forEach(b => b.onclick = async () => { if (!confirm("Видалити цю манеру? Готові сценарії лишаться.")) return; manners = (await api("manners/drop", { id:b.dataset.drop })).manners; fillManners(); });
+}
+$("manner").onchange = () => localStorage.setItem("manner", $("manner").value);
+$("subscribe").value = localStorage.getItem("subscribe") ?? "two"; $("subscribe").onchange = () => localStorage.setItem("subscribe", $("subscribe").value);
+$("openManner").onclick = () => { $("aMsg").textContent = ""; $("mManner").classList.add("on"); };
+$("aText").oninput = () => { const n = $("aText").value.trim().split(/\s+/).filter(Boolean).length; $("aCount").textContent = n ? `${n} слів` : ""; };
+$("aGo").onclick = async () => {
+  if (!await ready()) return; $("aMsg").textContent = "Починаю…";
+  try { await api("manners/learn", { text:$("aText").value, name:$("aName").value, model:$("model").value }); } catch (e) { return $("aMsg").textContent = e.message; }
+  after = r => { manners = r.manners; $("aText").value = $("aName").value = ""; $("aText").oninput(); fillManners(r.manner); $("aMsg").textContent = "Готово. Ця манера вже вибрана для наступного сценарію."; }; poll();
+};
+api("manners").then(d => { manners = d.manners; fillManners(); });
 $("write").onclick = async () => {
   if (!$("topic").value.trim()) return $("msg").textContent = "Напишіть тему.";
   if (!await ready()) return; const auto = $("auto").checked;
-  run(() => api("script", { topic:$("topic").value, format:$("format").value, seconds:+$("secs").value, notes:$("notes").value, lang:$("lang").value, speed:+$("speed").value, model:$("model").value, mode, insert3d:$("insert3d").value, reel:mode === "doc" && $("reel").checked }), s => takeScript(s, auto));
+  run(() => api("script", { topic:$("topic").value, format:$("format").value, seconds:+$("secs").value, notes:$("notes").value, lang:$("lang").value, speed:+$("speed").value, model:$("model").value, mode, insert3d:$("insert3d").value, reel:mode === "doc" && $("reel").checked, manner:$("manner").value, subscribe:$("subscribe").value }), s => takeScript(s, auto));
 };
 $("go").onclick = async () => {
   if (!$("text").value.trim()) return $("msg").textContent = "Спершу напишіть сценарій або вставте свій.";

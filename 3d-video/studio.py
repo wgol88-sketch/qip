@@ -14,6 +14,7 @@ from pathlib import Path
 from brain import MODELS, Brain, BrainError, list_, obj, text_
 from style import join_abbr
 from docstudio import DocMixin
+from manners import SUBSCRIBE, MannerMixin
 from chat import ChatMixin
 from fresh import FreshMixin
 from news import NewsMixin
@@ -156,7 +157,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
@@ -674,7 +675,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         if body.get("mode") == "doc":
             return self.write_long(body)
         s = self.brain(body.get("model")).write_script(body["topic"].strip()[:500], lang, LANGS[lang][0], body["seconds"], body.get("format"),
-                                                       (body.get("notes") or "").strip()[:1000], self.stage)
+                                                       (body.get("notes") or "").strip()[:1000], self.stage, manner=self.manner(body.get("manner")), subscribe=SUBSCRIBE.get(body.get("subscribe"), 0))
         VIDEO_DIR.mkdir(parents=True, exist_ok=True)
         (VIDEO_DIR / "last_script.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
         return s

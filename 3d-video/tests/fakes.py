@@ -149,12 +149,18 @@ elif "\nWrite chapter " in text:
     assert ("(nothing yet)" in text) == (i == 1)
     n, news = len(re.findall(r"\(leaves open: ", text)), "Rules of the news desk" in text
     has = lambda w: w in text and not news
+    if "RULE open on a sound" in text:
+        count("with-manner"); assert "put one spoken sentence" in text if i == 2 else "put one spoken sentence" not in text
+        assert ("very last sentence invites" in text) == (i == n)
+    else: assert "spoken sentence of at most 22" not in text
     assert "LOST" not in text and not (news and ("RIDDLE" in text or "How it sounds" in text))
     if not news and n > 1:
         assert has("RIDDLE gap") == (i <= 2) and has("ANSWER heat") == (i == 2) == has("HUMAN cap") and has("METAL") == (i == n) == has("OBJECT box") and has("HINT") == (i == 1), (i, n)
     assert "Rules of the news desk" not in text or ("fact 0 5000" in text and "never name a culprit" in text)
     out = {"script": f"DOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."}
 elif "DOC" in text and text.startswith("Edit this narration"):
+    if "Daily" not in text and "HOLE two" in text: assert "DOC part 2" in text and "FIX cut it" in text; count("hole-fixed")
+    if "copied word for word" in text: count("copied")
     out = {"script": text.split("Narration:\n")[1]}
 elif "DOC" in text and text.startswith("Compare"):
     out = {"claims": [], "fixed": text.split("Narration:\n")[1]}
@@ -185,6 +191,12 @@ elif "Each row of the image" in text:
     assert arg("--model") == "sonnet" and images
     rows = [int(x) for x in re.findall(r"Row (\d+):", text)]; k = count("choose")
     out = {"rows": [{"row": x, "best": [] if x == rows[-1] and k <= 2 else [0, 1], "x": .3, "y": .4, "retry": ["harbor", "sea"]} for x in rows]}
+elif text.startswith("Listen to this narration"):
+    count("viewer"); assert "[Chapter 1] DOC part 1" in text
+    out = {"holes": [{"chapter": 2, "quote": "HOLE two", "why": "Тут нудно", "fix": "FIX cut it"}, {"chapter": 77, "quote": "x", "why": "x", "fix": "x"}]}
+elif text.startswith("Study the manner"):
+    count("manner"); assert "0:0" not in text and "музик" not in text and "секунд" not in text and "The keeper opens" in text
+    out = {"name": "Тиха манера", "rules": "- RULE open on a sound.\n" * 6, "learned": ["Починає зі звуку"], "weak": ""}
 elif text.startswith("Research"):
     count("research")
     print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": 'Links: [{"title":"Patent","url":"https://patents.google.com/x"}]'}]}}))
