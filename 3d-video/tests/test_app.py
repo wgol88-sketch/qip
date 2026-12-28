@@ -25,6 +25,7 @@ class App(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.PORT += int(os.environ.get("VIDEO3D_TEST_SHIFT", 0))  # щоб кілька запусків ішли поруч
         if cls is App:
             raise unittest.SkipTest("спільна основа")
         cls.tmp = Path(tempfile.mkdtemp())
@@ -181,7 +182,7 @@ class EndToEnd(App):
         j = self.wait()
         self.assertEqual(j["error"], "")
         s = j["result"]
-        self.assertEqual(s["script"], "In today's world, lifts hold you up. It was shown in 1854. The platform stayed exactly where it was, high above the crowd.")
+        self.assertEqual(s["script"], "In today's world, lifts hold you up. It was shown in eighteen fifty-four. The platform stayed exactly where it was, high above the crowd.")
         self.assertEqual([x["title"] for x in s["sources"]], ["Patent"], "джерело, якого не було в пошуку, відкидається")
         self.assertTrue(any("999" in x for x in j["log"]), "вигадане число помічено")
 
@@ -382,6 +383,15 @@ class News(App):
         self.assertEqual(on(self.call("/api/channels", {"remove": ["mein_kanal"]})), ["dsns_telegram"])
 
 
+class Spoken(unittest.TestCase):
+    def test_only_numbers_change(self):
+        from spoken import sound_copy as ok
+        self.assertTrue(ok("Under 1950-talet lade landet 4,7 % av BNP.", "Under femtiotalet lade landet fyra komma sju procent av BNP.", False))
+        self.assertTrue(ok("En DC-3 föll 1952.", "En DC-3 föll nittonhundrafemtiotvå.", True))
+        for bad in ("En DC-3 föll nittonhundrafemtiotvå.", "Den störtade nittonhundrafemtiotvå.", ""):
+            self.assertFalse(ok("Planet DC-3 föll 1952.", bad, False), bad)
+
+
 class Documentary(App):
     PORT = 8767
 
@@ -482,6 +492,7 @@ class Documentary(App):
         said = (self.tmp / "state.claude").read_text().split("\n")
         self.assertEqual((said.count("outline"), said.count("chapter")), (1, 3), "після ліміту продовжує, а не починає спочатку")
         self.assertEqual(s["script"].count("# Part"), 3)
+        self.assertEqual((s["script"].count("five thousand"), s["script"].count("5000"), said.count("in-voice")), (3, 0, 0), "у сценарії числа словами")
         self.assertEqual([x["title"] for x in s["sources"]], ["Navy"])
 
         pid = self.call("/api/create", {**s, "text": s["script"], "title": "Doc", "voice": "preset:Ryan", "captions": True, "insert3d": "one", "aspect": "16:9"})["id"]
@@ -694,6 +705,8 @@ class ManyScenes(App):
         self.assertEqual(j["error"], "", j["log"])
         p = self.call("/api/project?id=" + pid)
         self.assertTrue(p["video"] and not p["dirty"])
+        self.assertTrue("5000" in " ".join(x["text"] for x in p["shots"]), "у вставленому тексті цифри лишаються")
+        self.assertIn("Nearly five thousand people wake up below the flight deck.", json.loads((self.tmp / "video" / "spoken.json").read_text()).values(), "а голос отримує слова")
         self.assertTrue(any("Відео замість фото" in x for x in j["log"]), j["log"])
         self.assertGreater(sum(not x["media"]["photo"] for x in p["shots"]), len(p["shots"]) / 2)
         chat = self.call("/api/chat?id=" + pid)["messages"]

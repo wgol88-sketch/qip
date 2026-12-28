@@ -31,7 +31,7 @@ class RevoiceMixin:
             v = None
         with self.fix_lock:
             waiting = {(x["ch"], x["n"]) for x in self.fixes.get(p["id"], [])}
-        out = []
+        out, known = [], self.spoken_all()
         for i, c in enumerate(p["chapters"]):
             k = 0
             for n, s in enumerate(c["sentences"]):
@@ -39,7 +39,7 @@ class RevoiceMixin:
                 score = None
                 if v:
                     try:
-                        score = json.loads((VIDEO_DIR / "takes" / (take_key(s, v, p["lang"]) + ".json")).read_text(encoding="utf-8"))["score"]
+                        score = json.loads((VIDEO_DIR / "takes" / (take_key(self.spoken(s, p["lang"], known), v, p["lang"]) + ".json")).read_text(encoding="utf-8"))["score"]
                     except (OSError, ValueError, KeyError):
                         pass
                 if size and k + size <= len(words):

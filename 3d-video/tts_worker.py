@@ -222,6 +222,7 @@ def say(text, voice, path):
 def job_speak(job):
     out, voice = Path(job["out"]), job["voice"]
     lang, sentences = job["lang"], job["sentences"]
+    said = job.get("said") or {}  # речення з цифрами, записані так, як їх вимовляють
     takes = Path(job["takes"])
     takes.mkdir(parents=True, exist_ok=True)
     make = whisper = None
@@ -249,7 +250,7 @@ def job_speak(job):
     def record(i, text, take):
         best, path = None, out / f"raw{i:03}.wav"
         for attempt in range(MAX_TRIES if whisper and voice["kind"] != "say" else 1):
-            audio = make(text, path)
+            audio = make(said.get(text, text), path)
             write_wav(path, audio)
             duration = len(audio) / RATE
             words, score = align(text, whisper.words(path, lang) if whisper else [], duration)
@@ -270,7 +271,7 @@ def job_speak(job):
     result = []
     for i, text in enumerate(sentences):
         emit("progress", done=i, total=len(sentences))
-        take, path = takes / (take_key(text, voice, lang) + ".wav"), out / f"s{i:03}.wav"
+        take, path = takes / (take_key(said.get(text, text), voice, lang) + ".wav"), out / f"s{i:03}.wav"
         note = take.with_suffix(".json")
         if job.get("fresh") or not (take.exists() and note.exists()):
             if make is None:

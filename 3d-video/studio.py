@@ -15,6 +15,7 @@ from brain import MODELS, Brain, BrainError, list_, obj, text_
 from style import join_abbr
 from docstudio import DocMixin
 from manners import SUBSCRIBE, MannerMixin
+from spoken import SpokenMixin
 from chat import ChatMixin
 from fresh import FreshMixin
 from news import NewsMixin
@@ -157,7 +158,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin, SpokenMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
@@ -412,7 +413,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         v = self.speaker(p)
         if p["voice"]["kind"] == "cast":
             self.make_samples([p["voice"]["id"]], p["lang"], p.get("voice_style", ""))
-        return self.worker({"mode": "speak", "sentences": sentences, "voice": v, "takes": str(VIDEO_DIR / "takes"), "fresh": fresh, "pitch": p.get("pitch", 1), "engine": engine(p["lang"], v), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
+        return self.worker({"mode": "speak", "sentences": sentences, "said": self.prepare_voice(sentences, p["lang"]), "voice": v, "takes": str(VIDEO_DIR / "takes"), "fresh": fresh, "pitch": p.get("pitch", 1), "engine": engine(p["lang"], v), "speed": p.get("speed", 1), "ffmpeg": ffmpeg_exe(), "lang": p["lang"], "language": LANGS[p["lang"]][1], "out": str(folder)}, label)["sentences"]
 
     # --- проба сценарію частинами
     def script_parts(self, body):
@@ -420,14 +421,14 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         from docstudio import parse_chapters
         lang = body.get("lang") if body.get("lang") in LANGS else "en"
         p = {"lang": lang, "voice": self.voice(body.get("voice")), "voice_style": (body.get("voice_style") or "").strip()[:300], "speed": speed_of(body), "pitch": pitch_of(body)}
-        v, parts = self.speaker(p), []
+        v, parts, known = self.speaker(p), [], self.spoken_all()
         for c in parse_chapters((body.get("text") or "").strip()[:30000], split_sentences):
             title, group, n = c["title"], [], 0
             for k, s in enumerate(c["sentences"]):
                 group.append(s)
                 n += len(s.split())
                 if n >= 40 and sum(len(x.split()) for x in c["sentences"][k + 1:]) >= 12 or k == len(c["sentences"]) - 1:
-                    files = [VIDEO_DIR / "takes" / (take_key(x, v, lang) + ".wav") for x in group]
+                    files = [VIDEO_DIR / "takes" / (take_key(self.spoken(x, lang, known), v, lang) + ".wav") for x in group]
                     parts.append({"title": title, "sentences": group, "files": files, "ready": all(f.exists() and f.with_suffix(".json").exists() for f in files)})
                     title, group, n = "", [], 0
         if not parts:
@@ -668,6 +669,8 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         """Швидший голос встигає більше слів, тому текст рахується з урахуванням швидкості."""
         speed = speed_of(body)
         s = self.write_text({**body, "seconds": round(body["seconds"] * speed)})
+        s["script"] = self.script_in_words(s["script"], body["lang"])
+        (VIDEO_DIR / "last_script.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
         return {**s, "seconds": round(s["seconds"] / speed)}
 
     def write_text(self, body):

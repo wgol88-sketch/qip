@@ -108,6 +108,7 @@ The image is a contact sheet of numbered frames from the video:
 {names}
 
 First search the web once or twice in {language}: which words people use for this subject and how existing videos on it are titled. Then write:
+Years, dates and amounts are written in digits in everything below, even where the narration spells them out.
 - `titles`: 5 different titles, best first. At most 65 characters, the main search words near the beginning, natural {language}. Each names the concrete thing (who, what, where) and leaves one real question open that the video answers; vary the kind: one astonishing true number followed by a plain question ("21,000 metres up. How does a pilot eat there?"), an honest question, a contradiction, a consequence for the viewer, a plain search title. No capital-letter shouting, no emoji, nothing the narration does not deliver.
 - `description`: 110-180 words in short paragraphs. The first two sentences are what search shows: they name the subject in the words people type and raise the question. Then what the viewer will learn. No links, no hashtags, no chapter list, no request to subscribe; the program adds chapters and sources itself.
 - `tags`: 10-15 search phrases a viewer would type, from the exact subject to the broader topic, with common other spellings of names.
