@@ -130,6 +130,9 @@ elif text.startswith("Film archive, log"):
     out = {"frames": [{"n": i, "good": i != 1, "see": f"REEL welder {i}"} for i in range(4)] + [{"n": 99, "good": True, "see": "x"}]}
 elif text.startswith("Translate into Ukrainian"):
     out = {"parts": [{"n": int(n), "uk": "УКР " + t} for n, t in re.findall(r"^\[(\d+)\] (.*)$", text, re.M)]}
+elif text.startswith("Check the titles and the description"):
+    count("cover-checked"); assert "DOC fact 5000" in text and "Narration:" in text
+    out = {"titles": ["Doc", "B", "C"], "description": "CHECKED desc", "plot": "", "changed": ["Число спірне"]}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 5
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}

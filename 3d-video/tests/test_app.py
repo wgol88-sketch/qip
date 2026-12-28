@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import docbrain  # noqa: E402
 import fakes  # noqa: E402
 from sound import effect  # noqa: E402
 from studio import ffmpeg_exe  # noqa: E402
@@ -458,13 +459,16 @@ class Documentary(App):
         r = self.wait()["result"]
         self.assertEqual((r["manners"][0]["name"], r["manners"][0]["learned"]), ("Тиха манера", ["Починає зі звуку"]))
         self.assertNotIn("source", r["manners"][0])
+        for mode, where in ((0, []), (1, [1]), (2, [1, 3]), (3, [0, 3])):
+            self.assertEqual([i for i in range(4) if "invites the viewer" in docbrain.craft_for({"riddles": []}, i, 3, mode, "Swedish")], where)
         self.call("/api/script", {"mode": "doc", "topic": "Secret base", "lang": "en", "format": "secret", "seconds": 300, "manner": r["manner"], "subscribe": "two"})
         s = self.wait()["result"]
         self.assertEqual(s["holes"], [{"chapter": 2, "quote": "HOLE two", "why": "Тут нудно"}])
         said = (self.tmp / "state.claude").read_text().split("\n")
         self.assertEqual((said.count("with-manner"), said.count("hole-fixed")), (3, 1))
         self.assertEqual(said.count("copied"), 3)
-        self.assertEqual([bool(m.get("ready")) for m in self.call("/api/manners/drop", {"id": r["manner"]})["manners"]], [True] * 3)
+        self.assertEqual((s["description"], bool(s["plot"]), said.count("cover-checked")), ("CHECKED desc", True, 1))
+        self.assertEqual([bool(m.get("ready")) for m in self.call("/api/manners/drop", {"id": r["manner"]})["manners"]], [True] * 4)
 
     def test_long_video(self):
         limit = self.tmp / "state.limit"

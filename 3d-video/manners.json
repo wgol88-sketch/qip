@@ -67,5 +67,28 @@
   "id": "ready-journey",
   "name": "Одна подорож із загадками",
   "ready": true
+ },
+ {
+  "learned": [
+   "Починати з точної години, тиші та раптової події, яка одразу ламає спокій.",
+   "Показати звичайну людину з простим предметом і не пояснювати відразу, що він означає.",
+   "Після першої сцени поставити головне питання й назвати кілька частин майбутньої відповіді.",
+   "Кожне велике число одразу порівнювати з чимось зрозумілим: часткою людей або відомою величиною.",
+   "Закінчувати частину тим, чого ще бракує, щоб слухач чекав на наступну.",
+   "Складне пояснювати через потребу, правило, приклад однієї людини та короткий висновок.",
+   "Просити підписатися лише після того, як історія вже зацікавила слухача.",
+   "Наприкінці повернутися до предмета з початку й поставити слухачеві особисте запитання."
+  ],
+  "weak": "Не варто наслідувати перевантажену датами й цифрами середину, де одна думка повторюється різними словами, жива людина надовго зникає, а фінал розмивають кілька прохань поспіль.",
+  "measured": {
+   "words": 4131,
+   "average": 11.7,
+   "short": 32,
+   "questions": 1
+  },
+  "rules": "- Open in the present tense with a precise hour, place and physical sensation; within the first three sentences break the stillness with one sudden event.\n- Right after that, follow one unnamed ordinary person through four or five small wordless actions around a single modest object; let the actions raise questions and do not explain them yet.\n- Close the opening scene by turning it in one short sentence (whether it really happened, or what was odd about it), then state the central question of the whole story as a contrast between two striking quantities or states.\n- Straight after the question, name the three to five factors that will answer it, in a few plain words each, and make each one a later part of the story in the same order.\n- Before the main body, say briefly what kinds of sources the story rests on; later attach a source and a date to key claims, and quote only short, telling phrases.\n- Place the first request to subscribe after the opening scene, question and roadmap, never before; keep it to two or three sentences, link it to the topic, and return to the story with one clear bridging line.\n- Begin the first explanatory part by correcting a common misunderstanding of the key term: say what it does not mean, then what it does mean, in everyday words.\n- Build each hard explanation in this order: the plain need or problem, the rule that met it, a concrete case of one person or two neighbours, then a one-line conclusion.\n- Follow every large number at once with a human-scale equivalent, such as a share of all people, a multiple of something already known, or a comparison with an earlier figure; give no more than two new numbers before such a pause.\n- When a planned figure differs from the real one, or two sources disagree, show both and explain which question each figure answers; say openly where the evidence stops.\n- End each part by showing that its answer is not enough: name the missing piece in one or two sentences, and let that piece open the next part.\n- Bring the opening person and object back at the joints between parts, each time revealing one more thing about them, so that the full meaning of the first scene arrives only gradually.\n- Alternate two or three medium explanatory sentences with one very short verdict; put the verdict at the end of a paragraph, where it can be remembered.\n- Address the listener sparingly, with small invitations to calculate, to follow a route on a map or to imagine passing a place; use 'we' when moving to a new part or going back in time.\n- Around two thirds of the way through, move from how the thing was meant to work to its limits and weak point, then to how it changed or was dismantled, tracing the change through one repeated measure and one visible physical trace.\n- End by setting the vast scale beside the private one, admit what can never be known, and rest on the opening object; only then ask one personal question the listener can answer from memory, followed by a brief thanks and a pointer to the next story.",
+  "id": "ready-object",
+  "name": "Від дрібного предмета до системи",
+  "ready": true
  }
 ]

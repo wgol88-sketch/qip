@@ -12,7 +12,7 @@ from style import sentences
 UNIT = r"(?:секунд[аыиу]?|хвилин[аиу]?|минут[аыу]?|годин[аиу]?|час(?:а|ов)?|seconds?|minutes?|hours?|Sekunden?|Minuten?|Stunden?|sekunder|sekund|minuter|minut|timmar|timme)"
 STAMP = re.compile(rf"^\s*\d{{1,2}}(?::\d\d){{1,2}}(?:\d+\s*{UNIT},?\s*)*\s*", re.I)
 HEADING = re.compile(r"^\s*(?:эпизод|епізод|розділ|глава|chapter|episode|kapitel|avsnitt)\s+\d+\s*[:.–-].*$", re.I)
-SUBSCRIBE = {"": 0, "one": 1, "two": 2}
+SUBSCRIBE = {"": 0, "one": 1, "two": 2, "open": 3}  # open: одразу після вступу й у кінці
 RUN = 8  # стільки слів поспіль уже не прийом, а чужий текст
 
 
@@ -46,11 +46,14 @@ def measure(text):
     return {"words": sum(n), "average": round(statistics.mean(n), 1), "short": round(100 * sum(x < 9 for x in n) / len(n)), "questions": round(100 * text.count("?") / len(n))}
 
 
-def cta(language, last):
+def cta(language, last, opening=False):
     """Заклик підписатися працює, коли глядач щойно щось отримав і ще на щось чекає."""
     if last:
         return ("The very last sentence invites the viewer to subscribe, at most 20 words, natural spoken " + language + ". It grows out of the subject just told and names what else of this kind the channel will open. "
                 "Leave it out when the film ends with deaths or grief.")
+    if opening:
+        return ("At the very end of this opening, once the scene is shown and the main question is asked, put one spoken sentence of at most 22 words in " + language + " that invites the viewer to subscribe. "
+                "It names what this channel tells about, in the terms of this story. One short sentence after it returns to the thing left unexplained in the scene. Never before the question. No bell, no likes, no thanks, no begging.")
     return ("Right after an answer has just been given, and never in the middle of danger or a death, put one spoken sentence of at most 22 words in " + language + " that invites the viewer to subscribe. "
             "It gives a concrete reason tied to this story (the kind of secrets, machines or cases told here), and the very next sentence goes back into the story with something still unsolved. "
             "No bell, no likes, no 'before we go on', no thanks, no begging, no plural 'we'.")
