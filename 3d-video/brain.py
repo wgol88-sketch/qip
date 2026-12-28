@@ -16,8 +16,8 @@ from style import numbers, pace, robotic
 KIT = Path(__file__).resolve().parent / "kit"
 MODELS = {"opus": "Opus: найкращі сцени", "sonnet": "Sonnet: швидше й економніше"}
 FORMATS = {
-    "how": ("Як це працює", "explain how something works: open with a paradox, reveal one part at a time as cause and effect, end with where it is still used"),
-    "story": ("Історія з поворотом", "a true story with a twist: open inside the tense moment, go back to explain, pay the twist off at the very end"),
+    "how": ("Як це працює", "explain how something works by staying with one real use of it from start to finish: open with a paradox, show every part at the moment it is needed, let each solution cause the next problem, end with where it is still used"),
+    "story": ("Історія з поворотом", "a true story with a twist: open inside the tense moment, go back to explain, let every way out create the next difficulty, pay the twist off at the very end"),
     "facts": ("Факти", "a chain of surprising facts where each one raises the question answered by the next"),
     "origin": ("Як до цього дійшли", "the road to an invention: open on a failure at its worst moment, say in plain words what problem people had before, show what gave them the idea, then the first attempts one after another with what broke and what each failure taught, the version that finally worked and why, and end with where the same principle is used today"),
     "psych": ("Психологія", "one idea about the mind shown through an everyday situation and real research, ending with one thing the viewer can try"),
@@ -33,6 +33,11 @@ One object, one question, one cause-and-effect chain of 3-5 steps from start to 
 First say in plain words what the object is and what should normally happen, then what goes wrong or what is hidden. Each sentence adds one new thing that can be seen, and it begins from what the previous sentence just showed.
 Everyday words. If a technical term is unavoidable, show the thing first and name it after. Compare anything huge or invisible with something from daily life when that is accurate. At most two numbers a minute.
 After the last step say the whole idea once more in one short sentence that a twelve-year-old could repeat."""
+
+
+# Як тримають увагу найкращі технічні канали: ланцюжок «рішення створює нову проблему», а не перелік фактів.
+SHORT_CRAFT = """Build the chain so that each solution causes the next problem: that problem is the reason for the next sentence. Do not list parts.
+Put the viewer inside one concrete moment of use, and show each part when it is needed. One everyday comparison for the hardest step. If a small true human detail belongs to the chain, use it."""
 
 
 class BrainError(Exception):
@@ -159,7 +164,7 @@ class Brain:
 Kinds of video:
 {listing}
 
-Search the web before you answer. Every topic must be real and well documented, with at least two good sources you found, and must carry one concrete question a stranger wants answered. Prefer one object, one place, one event over a broad survey. No conspiracy, no rumours presented as fact.
+Search the web before you answer. Every topic must be real and well documented, with at least two good sources you found, and must carry one concrete question a stranger wants answered. Prefer one object, one place, one event over a broad survey. Strong topics put people inside a large machine or an extreme place (how they work, sleep, eat, get out) or rest on one astonishing number. No conspiracy, no rumours presented as fact.
 {f'Do not repeat or rephrase these: {"; ".join(avoid)}' if avoid else ''}
 Write `title`, `angle`, `facts` and `written` in Ukrainian.""",
                              obj(topics=list_(obj(title=text_("the topic as one curious sentence, up to 14 words"), angle=text_("2 sentences: what the video tells and what the viewer learns at the end"),
@@ -198,6 +203,7 @@ Verified facts, the only ones you may state as fact:
 
 The whole video is one 3D animation of objects, mechanisms and simple figures, so every sentence must describe something that can be built and moved.
 {CLEAR}
+{SHORT_CRAFT}
 If the facts say something is only possible or disputed, choose wording that is true without a detour.
 The first sentence must make a stranger stop scrolling: a concrete situation or contradiction, not a greeting or a promise.
 Each part creates a question that the next one answers. The last line lands the payoff.
@@ -231,7 +237,7 @@ Length: about {words} words, never above {round(words * 1.1)}. Numbers as a narr
 Problems found:
 {found}
 
-Keep every fact, name, number and the order of events. Add no new facts.
+Keep every fact, name, number and the order of events. Add no new facts. Keep the questions that open a new part, the riddles still waiting for an answer and the everyday comparisons.
 Mix short and longer sentences the way speech does. Prefer plain verbs and concrete nouns. Remove filler, slogans,
 rhetorical "not X but Y", neat groups of three, and anything a narrator would stumble over. Do not add fake slang or errors.
 Length: about {words} words.

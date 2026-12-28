@@ -138,6 +138,8 @@ elif text.startswith("Plan a"):
     if "Scrapping" in text: assert "REEL welder 0" in text and "REEL welder 1" not in text; count("reel-outline")
     n = int(re.search(r"exactly (\d+) chapters", text).group(1))
     out = {"titles": ["Doc", "B", "C"], "plot": "Сюжет", "description": "Desc", "chapters": [{"title": f"Part {i + 1}", "covers": "x", "hook": "y"} for i in range(n)], "mechanism": 1}
+    if "`riddles`" in text:
+        out.update(riddles=[{"riddle": "RIDDLE gap", "answer": "ANSWER heat", "chapter": 1}, {"riddle": "LOST", "answer": "x", "chapter": 99}], guess={"question": "GUESS limit?", "hint": "HINT", "answer": "METAL", "chapter": n - 1}, human="HUMAN cap", human_chapter=1, object="OBJECT box")
 elif text.startswith("Documentary topic"):
     print(SEEN); out = {"facts": ["DOC fact 5000 (Navy)"], "sources": [{"title": "Navy", "url": "https://navy.mil/x"}, {"title": "No", "url": "https://no.example/"}]}
     if count("chapter-research") >= 2 and os.path.exists(os.environ["FAKE_STATE"] + ".limit"):
@@ -145,6 +147,11 @@ elif text.startswith("Documentary topic"):
 elif "\nWrite chapter " in text:
     i = int(re.search(r"\nWrite chapter (\d+)", text).group(1)); count("chapter")
     assert ("(nothing yet)" in text) == (i == 1)
+    n, news = len(re.findall(r"\(leaves open: ", text)), "Rules of the news desk" in text
+    has = lambda w: w in text and not news
+    assert "LOST" not in text and not (news and ("RIDDLE" in text or "How it sounds" in text))
+    if not news and n > 1:
+        assert has("RIDDLE gap") == (i <= 2) and has("ANSWER heat") == (i == 2) == has("HUMAN cap") and has("METAL") == (i == n) == has("OBJECT box") and has("HINT") == (i == 1), (i, n)
     assert "Rules of the news desk" not in text or ("fact 0 5000" in text and "never name a culprit" in text)
     out = {"script": f"DOC part {i} opens on the ship at dawn. Nearly 5000 people wake up below the flight deck. Then the steel doors close behind them."}
 elif "DOC" in text and text.startswith("Edit this narration"):
