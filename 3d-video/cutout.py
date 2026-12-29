@@ -75,6 +75,29 @@ def only(mask, x, y):
     return mask * (np.asarray(Image.fromarray(wide.astype("uint8") * 255).resize((w, h), Image.BILINEAR), np.float32) / 255)
 
 
+def thing(src, out, x, y, stopped=lambda: False):
+    """Предмет цілком: літак, корабель, прилад. None, якщо він обрізаний краєм фото або зливається з тлом."""
+    import numpy as np
+    from PIL import Image
+    img = Image.open(src).convert("RGB")
+    if min(img.size) < 300:
+        return None
+    if max(img.size) > 1800:
+        img.thumbnail((1800, 1800), Image.LANCZOS)
+    m = only(mask_of(img, stopped), x, y)
+    if m is None:
+        return None
+    solid = m > .5
+    share, sure = solid.mean(), ((m > .85) | (m < .15)).mean()
+    if not .04 < share < .75 or sure < .93 or max(solid[0].mean(), solid[-1].mean(), solid[:, 0].mean(), solid[:, -1].mean()) > .06:
+        return None
+    rows, cols = np.nonzero(solid.max(1))[0], np.nonzero(solid.max(0))[0]
+    cut = img.convert("RGBA")
+    cut.putalpha(Image.fromarray((np.clip((m - .08) / .88, 0, 1) * 255).astype("uint8")))
+    cut.crop((cols[0], rows[0], cols[-1] + 1, rows[-1] + 1)).save(out)
+    return {"w": int(cols[-1] + 1 - cols[0]), "h": int(rows[-1] + 1 - rows[0])}
+
+
 def person(src, out, x, y, head, stopped=lambda: False):
     """x, y: центр голови, head: її висота, усе частками фото. Повертає місце голови на вирізаній картинці або None, якщо вийшло погано."""
     import numpy as np

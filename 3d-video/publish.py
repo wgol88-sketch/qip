@@ -9,7 +9,9 @@ import uuid
 from brain import BrainError, list_, obj, text_
 
 SHEET_MAX = 24
-LOOKS = ("big", "issue", "plates", "clean")
+OWN = ("paper", "torn", "slit")  # власний стиль: світлий або яскравий, бо темні обкладинки із золотом робить кожен
+COLORS = ("yellow", "red", "orange", "cyan")
+LOOKS = ("big", "issue", "plates", "clean") + OWN
 BAND = {"de": "NACHRICHTEN", "en": "NEWS", "es": "NOTICIAS", "ru": "НОВОСТИ", "fr": "ACTUALITÉS", "it": "NOTIZIE", "pt": "NOTÍCIAS", "uk": "НОВИНИ", "sv": "NYHETER"}
 WORDS = {  # заголовки службових частин опису мовою відео
     "de": ("Kapitel", "Quellen", "Bild- und Videomaterial"), "en": ("Chapters", "Sources", "Photos and footage"), "es": ("Capítulos", "Fuentes", "Fotos y vídeos"),
@@ -36,17 +38,25 @@ LOOK_RULES = {
     "plates": "`frame` fills the picture, one frame in `more` stands in a round inset and shows the cause, the place or the detail. `text` is 2-5 words on two plates below, the second plate is red: `accent` is the end of the phrase that goes there, copied exactly",
     "clean": "a calm agency look without any words: one excellent sharp photo, or two people of the story side by side (`frame` left, one frame in `more` right). Faces large, looking into the picture, x and y on the face. The title says the rest",
     "big": "the kind with huge words described above; `more` is empty",
+    "paper": "a light archive sheet: the program cuts the subject of `frame` out of its photo and lays it large and black-and-white on pale paper. Choose a frame with ONE whole object (aircraft, ship, vehicle, device, building) that is not cropped by the edge of the photo and stands clear of its background, x and y on its middle. `text` is 1-3 words, `accent` the word that goes on a black bar. `more` is empty",
+    "torn": "a photograph torn in two: `frame` in colour on one side, one frame in `more` in black and white on the other, two sides of the same question (before and after, outside and inside, the thing and the place). `text` is 1-4 words on a paper strip below",
+    "slit": "a bright one-colour surface with a narrow wide opening, like the slit of a bunker, through which one strip of `frame` is seen: choose a frame whose telling detail is wide and low, x and y exactly on that detail, zoom 1 to 1.8. The viewer sees only a part and wants the rest. `text` is 1-4 words, `more` is empty",
 }
 
 
 def cover_plan(p):
-    """Новини мають свої вигляди: випуск дня, плашки, чисте фото. Решта відео: великі слова."""
-    return () if p.get("style") != "news" else ("plates", "clean", "big") if p.get("deep") else ("issue", "plates", "clean")
+    """Новини мають свої вигляди: випуск дня, плашки, чисте фото. Решта відео: власний стиль, перший той, якого давно не було."""
+    return tuple(p.get("cover_looks") or OWN) if p.get("style") != "news" else ("plates", "clean", "big") if p.get("deep") else ("issue", "plates", "clean")
 
 
 def look_rules(p):
     plan = cover_plan(p)
-    return "" if not plan else "\nThis is a news video, so the three thumbnails have fixed looks, in this order:\n" + "\n".join(f"{i + 1}. {LOOK_RULES[x]}." for i, x in enumerate(plan)) + "\nIn these looks (except the one with huge words) `people` is empty and `zoom` is used to make the subject large. Never the same frame twice in one thumbnail. A small fact shown truthfully beats a dramatic one from another event."
+    earlier = "\n".join(f"- {x}" for x in p.get("cover_past") or [])
+    if p.get("style") != "news":
+        return "\nThe three thumbnails have fixed looks, in this order:\n" + "\n".join(f"{i + 1}. {LOOK_RULES[x]}." for i, x in enumerate(plan)) + """
+In these looks `people` is empty, `mark` is none, and colours are assigned by the program. The three show different frames and different words.
+The channel must not look like its competitors: nothing in the words may copy a title or thumbnail of an existing video found in the search, and no worn formulas (a bare name of the thing alone, "year -> year", SECRET, SHOCKING, THE TRUTH, "what they hide"). Take a concrete detail that only this video has.""" + (f"\nEarlier thumbnails of this channel; do not repeat their words, their question or the same kind of picture:\n{earlier}" if earlier else "")
+    return "\nThis is a news video, so the three thumbnails have fixed looks, in this order:\n" + "\n".join(f"{i + 1}. {LOOK_RULES[x]}." for i, x in enumerate(plan)) + "\nIn these looks (except the one with huge words) `people` is empty and `zoom` is used to make the subject large. Never the same frame twice in one thumbnail. A small fact shown truthfully beats a dramatic one from another event."
 
 
 def one_line(s, n):
@@ -74,7 +84,7 @@ def clean_cover(c, frames):
     num = lambda k, d, a, b: min(b, max(a, float(c.get(k) if c.get(k) is not None else d)))
     n = int(c.get("frame", 0))
     return {"frame": n if 0 <= n < frames else 0, "text": " ".join(one_line(c.get("text", ""), 60).split()[:6]), "accent": one_line(c.get("accent", ""), 40),
-            "color": c.get("color") if c.get("color") in ("yellow", "red", "orange", "cyan") else "yellow", "side": "right" if c.get("side") == "right" else "left",
+            "color": c.get("color") if c.get("color") in COLORS else "yellow", "side": "right" if c.get("side") == "right" else "left",
             "x": num("x", .5, 0, 1), "y": num("y", .5, 0, 1), "zoom": num("zoom", 1, 1, 2.2), "mark": c.get("mark") if c.get("mark") in ("circle", "arrow") else "none",
             "people": [{"frame": int(q["frame"]), "x": min(1, max(0, float(q["x"]))), "y": min(1, max(0, float(q["y"]))), "head": min(1, max(.04, float(q["head"])))} for q in c.get("people") or [] if 0 <= int(q["frame"]) < frames][:2],
             "more": [{"frame": int(q["frame"]), "x": min(1, max(0, float(q["x"]))), "y": min(1, max(0, float(q["y"]))), "zoom": min(3, max(1, float(q.get("zoom") or 1)))} for q in c.get("more") or [] if 0 <= int(q["frame"]) < frames and int(q["frame"]) != n][:2],
@@ -138,7 +148,7 @@ Return all {len(covers)} in the same order, with corrected settings where someth
 def cover_words(c, lang):
     """Усе, що глядач читає на обкладинці."""
     look = c.get("look", "big")
-    return " / ".join(x for x in (("" if look == "clean" else c["text"]), c.get("tag") if look in ("big", "plates") else "", BAND.get(lang, BAND["en"]) if look == "issue" else "") if x)
+    return " / ".join(x for x in (("" if look == "clean" else c["text"]), c.get("tag") if look in ("big", "plates", "paper", "torn") else "", BAND.get(lang, BAND["en"]) if look == "issue" else "") if x)
 
 
 def to_translate(seo, lang):
@@ -230,6 +240,35 @@ class PublishMixin:
             lines += ["", "Tags:", ", ".join(seo["tags"])]
         (self.dir(p["id"]) / "description.txt").write_text("\n".join(lines), encoding="utf-8")
 
+    def cover_past(self, p, n=8):
+        """Обкладинки попередніх відео цією мовою, нові спершу: щоб канал не повторював сам себе."""
+        files, out = [], []
+        for f in self.dir(p["id"]).parent.glob("*/seo.json"):
+            try:
+                files.append((f.stat().st_mtime, f))
+            except OSError:
+                continue
+        for _, f in sorted(files, reverse=True):
+            if f.parent.name == p["id"]:
+                continue
+            try:
+                q, seo = json.loads((f.parent / "project.json").read_text(encoding="utf-8")), json.loads(f.read_text(encoding="utf-8"))
+                if q["lang"] == p["lang"] and q.get("style") != "news" and seo["covers"]:
+                    out.append([{**c, "shows": "own picture" if c.get("own") else seo["frames"][c["frame"]]["name"][:80]} for c in seo["covers"]])
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                continue
+            if len(out) == n:
+                break
+        return out
+
+    def fresh_looks(self, p):
+        """Порядок виглядів і кольорів: спершу те, чого в останніх відео не було."""
+        past = self.cover_past(p)
+        age = lambda key, v: next((i for i, cs in enumerate(past) if cs[0].get(key) == v), 99)
+        p["cover_past"] = [f"{c['text'] or '(no words)'}; shows {c['shows']}" for cs in past for c in cs[:3]]
+        p["cover_looks"] = sorted(OWN, key=lambda v: -age("look", v))
+        return sorted(COLORS, key=lambda v: -age("color", v))
+
     # --- кадри для обкладинок
     def cover_frames(self, p):
         """Кадри без субтитрів і написів: 3D-сцени, фото й відео фільму."""
@@ -309,7 +348,8 @@ class PublishMixin:
             people = [] if c.get("own") or look != "big" else self.cut_people(d, store, seo["frames"], c.get("people") or [])
             if people is None:  # вирізати не вдалося: обкладинка з одного кадру краща за криву
                 c["people"] = []
-            jobs.append({"look": look, "more": extra, "band": BAND.get(p["lang"], BAND["en"]), "lang": p["lang"], "date": time.strftime("%Y-%m-%d", time.localtime(p["created"])), "brand": p.get("brand", ""), "people": people or [], "tag": c.get("tag", ""), **{k: c[k] for k in ("text", "accent", "color", "side", "x", "y", "zoom", "mark", "mx", "my", "size")}, "src": f"/covers/{src}", "out": f"cover-{i + 1}.jpg"})
+            thing = self.cut_thing(d, store, src, c) if look == "paper" else None
+            jobs.append({"thing": thing, "seed": sum(map(ord, p["id"])) + i, "look": look, "more": extra, "band": BAND.get(p["lang"], BAND["en"]), "lang": p["lang"], "date": time.strftime("%Y-%m-%d", time.localtime(p["created"])), "brand": p.get("brand", ""), "people": people or [], "tag": c.get("tag", ""), **{k: c[k] for k in ("text", "accent", "color", "side", "x", "y", "zoom", "mark", "mx", "my", "size")}, "src": f"/covers/{src}", "out": f"cover-{i + 1}.jpg"})
         todo, made = [], []
         try:
             for pid, want in scenes.items():
@@ -338,6 +378,21 @@ class PublishMixin:
             for box in made:
                 shutil.rmtree(box, ignore_errors=True)
             (d / "cover.json").unlink(missing_ok=True)
+
+    def cut_thing(self, d, store, src, c):
+        """Вирізаний предмет або None: тоді на папір лягає саме фото з білою рамкою."""
+        import cutout
+        name = f"cut-{src.rsplit('.', 1)[0]}-{round(c['x'] * 1000)}-{round(c['y'] * 1000)}"
+        at = store / f"{name}.json"
+        try:
+            if not at.exists():
+                if not cutout.model_file().exists():
+                    self.log("Перший раз завантажую модель, що вирізає предмети для обкладинок: близько 225 МБ.")
+                at.write_text(json.dumps(cutout.thing(store / src, store / f"{name}.png", c["x"], c["y"], self.cancelled.is_set)))
+            return f"/covers/{name}.png" if json.loads(at.read_text()) else None
+        except Exception as e:  # без моделі чи інтернету лишається фото
+            self.log(f"⚠️ Предмет для обкладинки не вирізано: {str(e)[:120]}")
+            return None
 
     def cut_people(self, d, store, frames, people):
         """Вирізані люди для обкладинки. None, якщо хоч одного вирізати не вийшло."""
@@ -385,10 +440,12 @@ class PublishMixin:
         from studio import LANGS, VIDEO_DIR, VideoError
         d, work = self.dir(p["id"]), VIDEO_DIR / "tmp" / uuid.uuid4().hex
         work.mkdir(parents=True)
+        news = p.get("style") == "news"
+        tones = COLORS if news else self.fresh_looks(p)
         plan = cover_plan(p)
 
-        def looks(covers):  # вигляд призначає програма; рамка каналу завжди одного кольору
-            return [{**c, "look": x, **({"color": "red"} if x == "clean" else {})} for c, x in zip(covers, plan or ["big"] * 9)]
+        def looks(covers):  # вигляд призначає програма; рамка новин завжди одного кольору, решта щоразу інша
+            return [{**c, "look": x, **({"color": "red"} if x == "clean" else {} if news else {"color": tones[i], "mark": "none", "people": []})} for i, (c, x) in enumerate(zip(covers, plan))]
         try:
             self.stage("Відбираю кадри для обкладинки")
             frames, brain = self.cover_frames(p), self.brain(p.get("model"))
@@ -402,7 +459,7 @@ class PublishMixin:
             if not seo["titles"] or not seo["covers"]:
                 raise VideoError("Claude не дав назв або обкладинок. Спробуйте ще раз.")
             if (d / "covers").exists():
-                for f in (d / "covers").glob("base-*.jpg"):  # номери кадрів могли змінитися
+                for f in [*(d / "covers").glob("base-*.jpg"), *(d / "covers").glob("cut-base-*")]:  # номери кадрів могли змінитися
                     f.unlink()
             self.stage("Малюю обкладинки")
             every = range(len(seo["covers"]))
