@@ -12,6 +12,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import engines
 import update
 from docbrain import ALLOWED
 from style import PACE
@@ -35,6 +36,34 @@ def claude_status():
         return {"installed": True, "signed": bool(json.loads(r.stdout).get("loggedIn"))}
     except Exception:
         return {"installed": True, "signed": False}
+
+
+def ai_status(only=None):
+    """Чим можна користуватися зараз: {"claude": {"installed", "signed"}, …}"""
+    out = {}
+    if only in (None, "claude"):
+        out["claude"] = claude_status()
+    if only in (None, "chatgpt"):
+        exe, signed = engines.find_codex(), False
+        if exe:
+            try:
+                signed = subprocess.run([exe, "login", "status"], capture_output=True, timeout=20, env=plain_env()).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                pass
+        out["chatgpt"] = {"installed": bool(exe), "signed": signed}
+    if only in (None, "gemini"):
+        out["gemini"] = {"installed": True, "signed": bool(engines.key())}
+    return out
+
+
+def chosen(body):
+    """Який ШІ виконуватиме цю дію: названий у запиті, обраний для відео або в програмі."""
+    if body.get("model") in MODELS:
+        return body["model"]
+    try:
+        return studio.load(body["id"]).get("model")
+    except Exception:
+        return prefs().get("model")
 
 
 def terminal(command):
@@ -143,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(update.look())
             if path == "/api/claude":
                 return self._json(claude_status())
+            if path == "/api/ai":
+                return self._json(ai_status(q.get("only")))
             if path == "/api/status":
                 return self._json({**studio.job, "idle": round(time.time() - studio.job.get("moved", time.time()))})
             if path == "/api/script":
@@ -198,8 +229,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _act(self, path, body):
         if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat", "/api/translate", "/api/manners/learn"):
-            if not find_claude():
-                raise VideoError("Спершу встановіть Claude Code: кнопка «Claude» вгорі.")
+            who = engines.engine(chosen(body))
+            if not {"claude": find_claude, "chatgpt": engines.find_codex, "gemini": engines.key}[who]():
+                raise VideoError(f"{engines.NAMES[who]} ще не підключено: кнопка «ШІ» вгорі.")
         if path == "/api/script":
             return studio.start_script(body)
         if path == "/api/create":
@@ -253,6 +285,20 @@ class Handler(BaseHTTPRequestHandler):
             return studio.undo(body.get("id"))
         if path == "/api/stop":
             return studio.stop()
+        if path == "/api/model":
+            return studio.switch(body)
+        if path == "/api/chatgpt/install":
+            return terminal("curl -fsSL https://chatgpt.com/codex/install.sh | sh && PATH=\"$HOME/.local/bin:$PATH\" codex login")
+        if path == "/api/chatgpt/login":
+            exe = engines.find_codex()
+            if not exe:
+                raise VideoError("Спершу встановіть Codex, програму ChatGPT.")
+            return terminal(f"'{exe}' login")
+        if path == "/api/gemini/key":
+            try:
+                return engines.save_key(body.get("key"))
+            except engines.GeminiError as e:
+                raise VideoError("Google не прийняв цей ключ." if e.code in (400, 401, 403) else f"Не вдалося перевірити ключ: {e}")
         if path == "/api/claude/install":
             return terminal("curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude auth login")
         if path == "/api/claude/login":

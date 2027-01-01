@@ -88,7 +88,7 @@
 </head>
 <body>
 <aside>
-  <div class="top"><h1 class="brand"><img alt="" id="logo">Розріз</h1><span><button class="ghost" id="openUpdate">Оновити</button> <button class="ghost" id="openKeys">Стоки</button> <button class="ghost" id="openClaude"><span class="dot" id="dot"></span>Claude</button></span></div>
+  <div class="top"><h1 class="brand"><img alt="" id="logo">Розріз</h1><span><button class="ghost" id="openUpdate">Оновити</button> <button class="ghost" id="openKeys">Стоки</button> <button class="ghost" id="openClaude"><span class="dot" id="dot"></span>ШІ</button></span></div>
   <div class="tabs" role="tablist"><button role="tab" data-mode="3d">3D-анімація</button><button role="tab" data-mode="doc">Документальне</button><button id="openNews">Новини дня</button></div>
   <div class="block">
     <div><div class="head"><label class="t" for="topic">Тема</label><button class="link" id="openTopics">Порадь теми</button></div><textarea id="topic" rows="3" placeholder="Чому ліфт не падає, якщо перерізати трос"></textarea></div>
@@ -112,7 +112,7 @@
   <div><label class="t" for="pitch">Тон голосу: <b id="pitchNow"></b></label><input type="range" id="pitch" min="0.85" max="1.15" step="0.05" value="1"></div>
   <div id="vstyleBox"><label class="t" for="vstyle">Як говорити (англійською, необов'язково)</label><input type="text" id="vstyle" placeholder="Calm documentary narrator, slow pace"></div>
   <div><label class="t" for="look" id="lookLabel"></label><input type="text" id="look" placeholder="Світле тло, латунь, вигляд у розрізі"></div>
-  <div><label class="t" for="model">Хто будує сцену</label><select id="model"></select></div>
+  <div><label class="t" for="model">Який ШІ працює</label><select id="model"></select></div>
   <label class="check"><input type="checkbox" id="caps"> Субтитри на відео</label>
   <div><label class="t" for="music">Своя музика (інакше програма створить фон)</label><input type="file" id="music" accept=".mp3,.wav,.m4a,.aac"></div>
   <button class="btn" id="go">Створити відео</button>
@@ -130,11 +130,16 @@
 </main>
 
 <div class="modal" id="mClaude"><div class="box">
-  <h2>Claude</h2>
-  <div id="cState" role="status"></div>
-  <div class="hint">Програма працює через Claude Code і ваш акаунт Claude. Ключі не потрібні, але кожне відео витрачає ліміти підписки. Встановлення і вхід відкриються в Терміналі.</div>
-  <div class="row"><button class="btn" id="cInstall">Встановити</button><button class="btn" id="cLogin">Увійти</button><button class="ghost" id="cCheck">Перевірити</button><button class="ghost" data-close>Закрити</button></div>
-  <div class="err" id="cMsg"></div>
+  <h2>ШІ</h2>
+  <div class="hint">Досить підключити один. Якщо ліміт скінчиться, оберіть інший і натисніть «Продовжити»: зроблене лишиться.</div>
+  <div><b>Claude</b> <span id="cState" role="status"></span><div class="hint">Працює через Claude Code і ваш акаунт, без ключа. Програму налаштовано саме під нього.</div>
+  <div class="line"><button class="btn" id="cInstall">Встановити</button><button class="btn" id="cLogin">Увійти</button></div></div>
+  <div><b>ChatGPT</b> <span id="gState" role="status"></span><div class="hint">Працює через Codex, офіційну програму OpenAI, і ваш акаунт ChatGPT, без ключа. Витрачає ліміти підписки.</div>
+  <div class="line"><button class="btn" id="gInstall">Встановити</button><button class="btn" id="gLogin">Увійти</button></div></div>
+  <div><b>Gemini</b> <span id="mState" role="status"></span><div class="hint">Потрібен <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">ключ Google AI Studio</a>. Безкоштовного ліміту на ціле відео не вистачить, а пошук для сценарію й новин Google дає лише з оплатою. Підписка Gemini сюди не підходить. Ключ зберігається тільки на цьому комп'ютері.</div>
+  <div class="line"><input type="password" id="mKey" aria-label="Ключ Gemini" placeholder="Ключ Gemini" autocomplete="off" style="flex:1"><button class="btn" id="mSave">Зберегти</button></div></div>
+  <div class="row"><button class="ghost" id="cCheck">Перевірити</button><button class="ghost" data-close>Закрити</button></div>
+  <div class="err" id="aiMsg"></div>
 </div></div>
 
 <div class="modal" id="mTopics"><div class="box">
@@ -142,12 +147,12 @@
   <div><label class="t" for="tWish">Напрямок своїми словами (можна лишити порожнім)</label><textarea id="tWish" rows="3" placeholder="Куди поділись машини із заводів Німеччини після 60-х років"></textarea></div>
   <div><label class="t" for="tFormat">Рубрика</label><select id="tFormat"></select></div>
   <div class="row"><button class="btn" id="tFind">Знайти теми</button><button class="ghost" id="tLast">Попередні теми</button><button class="ghost" data-close>Закрити</button></div>
-  <div class="hint">Claude шукає в інтернеті й пропонує шість тем із фактами та джерелами. Це кілька хвилин.</div>
+  <div class="hint">ШІ шукає в інтернеті й пропонує шість тем із фактами та джерелами. Це кілька хвилин.</div>
 </div></div>
 
 <div class="modal" id="mNews"><div class="box">
   <h2>Новини дня</h2>
-  <div class="hint">Claude шукає події останніх 24 годин. Лишаються тільки ті, про які пишуть щонайменше два різні сайти.</div>
+  <div class="hint">ШІ шукає події останніх 24 годин. Лишаються тільки ті, про які пишуть щонайменше два різні сайти.</div>
   <div class="moods" id="nRegions"></div>
   <div><label class="t" for="nSecs">Тривалість випуску</label><select id="nSecs"><option value="300">5 хвилин</option><option value="480">8 хвилин</option><option value="600">10 хвилин</option><option value="900">15 хвилин</option><option value="1200">20 хвилин</option><option value="1800">30 хвилин</option></select></div>
   <div><label class="t" for="nWipe">Перехід між новинами</label><select id="nWipe"><option value="stripes">Смуги із заголовком</option><option value="map">Карта: де це сталося</option><option value="fast">Швидкий змах</option><option value="">Лише напис на кадрі</option></select></div>
@@ -195,7 +200,7 @@
 
 <div class="modal" id="mManner"><div class="box" style="width:680px">
   <h2>Навчити програму манері автора</h2>
-  <div class="hint">Вставте текст відео, яке добре тримає увагу. Можна кілька текстів підряд, навіть різних авторів. Розшифровку з YouTube вставляйте як є, час програма прибере сама. Claude візьме прийоми, а не чужі слова й факти.</div>
+  <div class="hint">Вставте текст відео, яке добре тримає увагу. Можна кілька текстів підряд, навіть різних авторів. Розшифровку з YouTube вставляйте як є, час програма прибере сама. ШІ візьме прийоми, а не чужі слова й факти.</div>
   <div><label class="t" for="aText">Текст або кілька текстів</label><textarea id="aText" rows="9"></textarea><div class="hint" id="aCount"></div></div>
   <div><label class="t" for="aName">Назва манери (необов'язково)</label><input type="text" id="aName" maxlength="60" placeholder="Спокійна розповідь із загадками"></div>
   <div class="row"><button class="btn" id="aGo">Вивчити</button><button class="ghost" data-close>Закрити</button></div>
@@ -287,7 +292,7 @@ const options = (el, list) => { const old = el.value; el.innerHTML = list.map(([
 async function loadInfo(select) {
   info = await api("info"); const langs = Object.entries(info.langs);
   $("sP").textContent = info.keys.includes("pexels_key") ? "✓ збережено" : ""; $("sX").textContent = info.keys.includes("pixabay_key") ? "✓ збережено" : ""; $("sC").textContent = info.keys.includes("contact") ? "✓ збережено" : ""; $("bySa").checked = info.keys.includes("by_sa");
-  options($("model"), Object.entries(info.models));
+  options($("model"), Object.entries(info.models)); if (!$("model").dataset.set) { const m = localStorage.getItem("model"); if (info.models[m]) $("model").value = m; $("model").dataset.set = 1; }
   options($("lang"), langs); options($("vLang"), langs.filter(l => l[0] !== "uk"));
   options($("aspect"), info.aspects.map(a => [a, {"16:9":"16:9 YouTube","9:16":"9:16 Shorts"}[a]])); fillVoices(select); setMode(mode);
 }
@@ -302,12 +307,16 @@ function setMode(m) {
   $("topic").placeholder = doc ? "Один день на атомному авіаносці" : "Чому ліфт не падає, якщо перерізати трос"; $("text").placeholder = doc ? "Тут з'явиться сценарій. Рядок «# Назва» починає розділ." : "Тут з'явиться сценарій";
 }
 async function loadClaude() {
-  claude = await api("claude"); const ok = claude.installed && claude.signed;
-  $("dot").className = "dot " + (ok ? "ok" : "bad"); $("cInstall").hidden = claude.installed; $("cLogin").hidden = !claude.installed || claude.signed;
-  $("cState").textContent = ok ? "Готово: Claude Code встановлено, ви ввійшли." : claude.installed ? "Claude Code встановлено, але ви ще не ввійшли." : "Claude Code ще не встановлено.";
-  return ok;
+  claude = await api("ai"); const say = (x, no) => x.signed ? "✓ підключено" : x.installed ? no : "ще не встановлено";
+  for (const [k, x] of [["c", claude.claude], ["g", claude.chatgpt]]) { $(k + "Install").hidden = x.installed; $(k + "Login").hidden = !x.installed || x.signed; $(k + "State").textContent = say(x, "встановлено, але ви ще не ввійшли"); }
+  $("mState").textContent = say(claude.gemini, "ключа ще немає"); dot(); return claude;
 }
-async function ready() { if (claude?.signed || await loadClaude()) return true; $("mClaude").classList.add("on"); return false; }
+const engineOf = m => m === "chatgpt" ? "chatgpt" : String(m).startsWith("gemini") ? "gemini" : "claude";
+function dot() { $("dot").className = "dot " + (claude?.[engineOf($("model").value)].signed ? "ok" : "bad"); }
+// перевіряється той ШІ, який робитиме роботу: обраний для відкритого відео або в полі ліворуч
+async function ready(model = $("model").value) { const k = engineOf(model); if (claude?.[k].signed || (await loadClaude())[k].signed) return true; $("aiMsg").textContent = `Обрано ${info.models[model].split(":")[0]}, але його ще не підключено.`; $("mClaude").classList.add("on"); return false; }
+const pickAI = p => polling || p.parent ? "" : `<label class="hint" for="projAI" style="display:flex;gap:8px;align-items:center">ШІ цього відео <select id="projAI" style="width:auto">${Object.entries(info.models).map(([k, v]) => `<option value="${k}" ${k === (p.model || "opus") ? "selected" : ""}>${esc(v.split(":")[0])}</option>`).join("")}</select></label>`;
+function bindAI(p) { if ($("projAI")) $("projAI").onchange = async e => { const was = p.model; try { await api("model", { id:p.id, model:e.target.value }); p.model = e.target.value; ready(p.model); } catch (x) { e.target.value = was; alert(x.message); } }; }
 function fillVoices(select) {
   const can = info.voices.filter(v => v.langs.includes($("lang").value));
   $("voice").innerHTML = voiceGroups().map(([label, list]) => `<optgroup label="${label}">${list.map(v => `<option value="${esc(v.id)}">${esc(v.name)}${v.kind === "clone" ? ` (${esc(v.lang)})` : ""}</option>`).join("")}</optgroup>`).join("");
@@ -354,7 +363,7 @@ function youtube(p) {
 }
 function bindYoutube(p) {
   const s = p.seo, redraw = (i, more) => run(() => api("cover", { id:p.id, cover:i, ...more })), all = q => $("view").querySelectorAll(q);
-  if ($("ytMake")) $("ytMake").onclick = async () => { if (await ready()) run(() => api("package", { id:p.id })); }; if (!s || !$("ytOwn")) return;
+  if ($("ytMake")) $("ytMake").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("package", { id:p.id })); }; if (!s || !$("ytOwn")) return;
   const text = { prompt:s.prompt, about:s.about, tags:s.tags.join(", "), hashtags:s.hashtags.join(" ") };
   all("[data-copy]").forEach(b => b.onclick = () => copy(text[b.dataset.copy], b)); all("[data-title-copy]").forEach(b => b.onclick = () => copy(s.titles[b.dataset.titleCopy].text, b));
   all(".covers img").forEach(i => i.onclick = () => { $("bigImg").src = i.src; $("mBig").classList.add("on"); });
@@ -362,19 +371,19 @@ function bindYoutube(p) {
   all("[data-cdraw]").forEach(b => b.onclick = () => redraw(+b.dataset.cdraw, { text:words(b.dataset.cdraw), tag:tag(b.dataset.cdraw) })); all("[data-ctext], [data-ctag]").forEach(t => t.onkeydown = e => { const i = t.dataset.ctext ?? t.dataset.ctag; if (e.key === "Enter") redraw(+i, { text:words(i), tag:tag(i) }); });
   all("[data-cside]").forEach(b => b.onclick = () => redraw(+b.dataset.cside, { text:words(b.dataset.cside), side:s.covers[b.dataset.cside].side === "left" ? "right" : "left" })); all("[data-ccolor]").forEach(b => b.onchange = () => redraw(+b.dataset.ccolor, { text:words(b.dataset.ccolor), color:b.value }));
   all("[data-clook]").forEach(b => b.onchange = () => redraw(+b.dataset.clook, { text:words(b.dataset.clook), tag:tag(b.dataset.clook), look:b.value }));
-  if ($("ytUk")) $("ytUk").onclick = async () => { if (await ready()) run(() => api("cover", { id:p.id, translate:true })); };
+  if ($("ytUk")) $("ytUk").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("cover", { id:p.id, translate:true })); };
   $("ytOwn").onclick = () => $("ytFile").click(); $("ytFile").onchange = () => { const f = $("ytFile").files[0]; if (f) run(async () => api("cover", { id:p.id, file:await upload(f) })); };
 }
 function adcheck(p) {
   if (!p.video) return ""; const a = p.ads, dis = polling ? "disabled" : "";
-  if (!a) return p.dirty ? "" : `<section class="yt"><div class="line"><div><h2>Перевірка для монетизації</h2><span class="hint">Claude перегляне кадри готового відео: кров, тіла, оголеність, символіка ненависті, чужі логотипи.</span></div><button class="btn" id="adGo" ${dis}>Перевірити</button></div></section>`;
+  if (!a) return p.dirty ? "" : `<section class="yt"><div class="line"><div><h2>Перевірка для монетизації</h2><span class="hint">ШІ перегляне кадри готового відео: кров, тіла, оголеність, символіка ненависті, чужі логотипи.</span></div><button class="btn" id="adGo" ${dis}>Перевірити</button></div></section>`;
   const red = a.items.filter(x => x.level === "replace"), auto = red.filter(x => !x.own), still = x => { const m = p.shots[x.shot].media; return m.photo ? `<img class="pic" src="${media("media/" + m.file)}" alt="" loading="lazy">` : `<video class="pic" src="${media("media/" + m.file)}#t=1" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`; };
   return `<section class="yt"><div class="line"><div><h2>Перевірка для монетизації</h2><span class="hint">${a.items.length ? `Перевірено кадрів: ${a.count}. Замінити: ${red.length}, вирішити самому: ${a.items.length - red.length}.` : `Перевірено кадрів: ${a.count}. Ризикових не знайдено.`}${a.missed ? ` Не вдалося роздивитися: ${a.missed}.` : ""}${a.stale ? " Кадри змінилися: зберіть відео, перевірка пройде сама." : ""} Остаточно вирішує YouTube.</span></div>
     ${auto.length && !a.stale ? `<button class="btn" id="adFix" ${dis}>Замінити червоні й зібрати відео</button>` : `<button class="ghost" id="adGo" ${dis || (p.dirty ? "disabled" : "")}>Перевірити ще раз</button>`}</div>
     ${a.items.length ? `<div class="scenes">${a.items.map(x => `<div class="scene ${x.level === "replace" ? "risk" : "weak"}"><span class="num">${x.shot + 1}</span>${still(x)}<div class="b"><p><b>${x.level === "replace" ? "Замінити" : "Вирішіть самі"}: ${esc(x.kind)}.</b> ${esc(x.why)}</p><span class="hint">${Math.floor(x.start / 60)}:${String(Math.floor(x.start % 60)).padStart(2, "0")} · ${esc(x.text.slice(0, 90))}</span><button class="ghost" data-adshot="${x.shot}" ${dis}>Замінити</button><button class="ghost" data-adok="${x.shot}" ${dis}>Лишити</button></div></div>`).join("")}</div>` : ""}</section>`;
 }
 function bindAds(p) {
-  const go = action => async () => { if (await ready()) run(() => api("ads", { id:p.id, action })); };
+  const go = action => async () => { if (await ready(p.model || "opus")) run(() => api("ads", { id:p.id, action })); };
   if ($("adGo")) $("adGo").onclick = go("check"); if ($("adFix")) $("adFix").onclick = go("fix");
   document.querySelectorAll("[data-adshot]").forEach(b => b.onclick = () => showShot(+b.dataset.adshot, true));
   document.querySelectorAll("[data-adok]").forEach(b => b.onclick = async () => { try { p.ads = (await api("ads", { id:p.id, action:"ok", shot:+b.dataset.adok })).ads; renderDoc(); } catch (e) { alert(e.message); } });
@@ -391,8 +400,9 @@ function renderDoc() {
     ${p.video && !p.dirty ? `<span class="hint">Зібрано: ${when}</span>` : ""}
     ${p.dirty ? '<span class="hint">Кадри змінено. Зберіть відео ще раз: переробляться лише вони.</span>' : ""}
     ${polling ? "" : !p.video || p.dirty ? `<button class="btn" id="resume">${p.ready ? "Зібрати відео" : "Продовжити створення"}</button>` : ""}
+    ${pickAI(p)}
     ${!polling && p.ready && p.shots.some(s => !s.insert && !s.map && s.media?.photo) ? '<button class="ghost" id="moreVideo">Більше відео</button><span class="hint">Замінить частину фото на відео. Озвучка й 3D-сцени залишаться.</span>' : ""}
-    ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">Claude звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
+    ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">ШІ звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
     ${p.voice?.length ? `<button class="ghost ${doubts(p) ? "alarm" : ""}" id="openFix">${doubts(p) ? `Перевірити голос: сумнівних речень ${doubts(p)}` : "Послухати й виправити голос"}</button>` : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${p.fresh?.links?.length ? `<details class="script"><summary>Ще свіжі ролики до цих новин: ${p.fresh.links.length}</summary><p class="hint">Telegram віддає їх лише в застосунку. Відкрийте, збережіть і поставте в кадр через «Замінити».</p><ul>${p.fresh.links.map(x => `<li><b>${esc(x.chapter)}</b>: <a href="${/^https:/.test(x.page) ? esc(x.page) : "#"}" target="_blank" rel="noreferrer">${esc(x.name)}, ${clock(x.duration)}</a> <span class="hint">${esc(x.text)}</span></li>`).join("")}</ul></details>` : ""}${adcheck(p)}${youtube(p)}
@@ -401,12 +411,12 @@ function renderDoc() {
       ${s.insert || !("media" in s) || !s.media && !s.options.length && !p.ready ? "" : `<button class="ghost" data-shot="${i}">Замінити</button>`}</div></div>`).join("")}</div>`; }).join("")}`;
   bindYoutube(p); bindAds(p);
   if ($("wScene") && threes.some(s => s.insert === scene)) $("wScene").value = scene;
-  if ($("wish")) { $("wish").value = wish; $("change").onclick = async () => { if (await ready()) run(() => api("change", { id:$("wScene")?.value || three.insert, wish:$("wish").value }), () => { $("wish").value = ""; }); }; }
-  if ($("resume")) $("resume").onclick = async () => { if (await ready()) run(() => api("resume", { id:p.id })); };
+  if ($("wish")) { $("wish").value = wish; $("change").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("change", { id:$("wScene")?.value || three.insert, wish:$("wish").value }), () => { $("wish").value = ""; }); }; }
+  bindAI(p); if ($("resume")) $("resume").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("resume", { id:p.id })); };
   if ($("reveal")) $("reveal").onclick = () => api("reveal", { id:p.id });
   $("reuse").onclick = () => { setMode("doc"); $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); script = { sources:p.sources, description:p.description }; title = p.title; $("text").focus(); };
-  if ($("rematch")) $("rematch").onclick = async () => { if (await ready()) run(() => api("rematch", { id:p.id })); };
-  if ($("moreVideo")) $("moreVideo").onclick = async () => { if (await ready()) run(() => api("more-video", { id:p.id })); };
+  if ($("rematch")) $("rematch").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("rematch", { id:p.id })); };
+  if ($("moreVideo")) $("moreVideo").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("more-video", { id:p.id })); };
   document.querySelectorAll("[data-shot]").forEach(b => b.onclick = () => showShot(+b.dataset.shot, true));
   if ($("openFix")) $("openFix").onclick = () => { $("fAll").checked = !doubts(p); drafts.clear(); $("fMsg").textContent = ""; $("mFix").classList.add("on"); drawFix(); };
   if ($("mFix").classList.contains("on")) drawFix();
@@ -471,7 +481,7 @@ function addNumber(n) {
   t.value = !t.value.trim() || m ? `Кадр${all.length > 1 ? "и" : ""} ${all.join(", ")}: ` : `${t.value.trimEnd()} ${n}`; t.focus();
 }
 async function sendChat(text) { const id = chatFor, r = await api("chat", { id, text }); if (id === chatFor) { chatLog = r.messages; drawChat(); } if (r.started) poll(); }
-$("cSend").onclick = async () => { const text = $("cText").value.trim(); if (!text || !await ready()) return; $("cSend").disabled = true; $("cMsg").textContent = ""; try { await sendChat(text); $("cText").value = ""; } catch (e) { $("cMsg").textContent = e.message; } $("cSend").disabled = false; };
+$("cSend").onclick = async () => { const text = $("cText").value.trim(); if (!text || !await ready(project.model || "opus")) return; $("cSend").disabled = true; $("cMsg").textContent = ""; try { await sendChat(text); $("cText").value = ""; } catch (e) { $("cMsg").textContent = e.message; } $("cSend").disabled = false; };
 $("cText").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("cSend").click(); } };
 $("cHide").onclick = $("openChat").onclick = () => { chatOn = !chatOn; localStorage.setItem("chat", chatOn ? "on" : "off"); placeChat(); if (chatOn) $("cText").focus(); };
 new MutationObserver(placeChat).observe($("view"), { childList:true });
@@ -489,7 +499,8 @@ function render() {
   $("view").innerHTML = `<div class="result">${p.video ? `<video controls playsinline src="${media(p.video, p.built)}"></video>` : ""}
     <div class="side"><div class="head"><h2>${esc(p.title)}</h2><button class="ghost" data-shut aria-label="Закрити це відео">✕ Закрити</button></div>${p.duration ? `<span class="hint">${Math.round(p.duration)} с · сцен: ${p.lines.length}</span>` : ""}
     ${p.video || polling ? "" : '<button class="btn" id="resume">Продовжити створення</button>'}
-    ${p.video && p.ready ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити? Claude поправить 3D-сцену</label>
+    ${pickAI(p)}
+    ${p.video && p.ready ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити? ШІ поправить 3D-сцену</label>
       <textarea id="wish" rows="3" placeholder="Покажи пружину ближче і повільніше"></textarea>
       <select id="wShot" aria-label="Де змінити"><option value="">У всьому відео</option>${p.lines.map((l, i) => `<option value="${i}">Сцена ${i + 1}: ${esc(l.text.slice(0, 50))}</option>`).join("")}</select>
       <button class="btn" id="change">Змінити</button></div>` : ""}
@@ -498,8 +509,8 @@ function render() {
     ${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${youtube(p)}
     <div class="scenes">${p.stills.map((s, i) => `<div class="scene shot"><img class="pic" src="${media(s, p.looked)}" alt="Сцена ${i + 1}"><div class="b"><p>${esc(p.lines?.[i]?.text)}</p><span class="hint">Сцена ${i + 1} · ${Math.round(p.lines?.[i]?.length || 0)} с</span></div></div>`).join("")}</div>`;
   bindYoutube(p);
-  if ($("wish")) { $("wish").value = wish; $("wShot").value = shot; $("change").onclick = async () => { if (await ready()) run(() => api("change", { id:p.id, wish:$("wish").value, shot:$("wShot").value === "" ? null : +$("wShot").value }), () => { $("wish").value = ""; }); }; }
-  if ($("resume")) $("resume").onclick = async () => { if (await ready()) run(() => api("resume", { id:p.id })); };
+  if ($("wish")) { $("wish").value = wish; $("wShot").value = shot; $("change").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("change", { id:p.id, wish:$("wish").value, shot:$("wShot").value === "" ? null : +$("wShot").value }), () => { $("wish").value = ""; }); }; }
+  bindAI(p); if ($("resume")) $("resume").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("resume", { id:p.id })); };
   if ($("undo")) $("undo").onclick = () => run(() => api("undo", { id:p.id }));
   if ($("reveal")) $("reveal").onclick = () => api("reveal", { id:p.id });
   $("reuse").onclick = () => { $("text").value = p.text; $("text").oninput(); $("lang").value = p.lang; $("aspect").value = p.aspect; fillVoices(); setMode("3d"); script = p.sources?.length ? { sources:p.sources, description:p.description } : null; title = p.title; $("text").focus(); };
@@ -538,7 +549,7 @@ function showScript() {
   const list = a => `<ul>${a.map(x => `<li>${x}</li>`).join("")}</ul>`, safe = u => /^https?:/.test(u) ? esc(u) : "#";
   $("view").innerHTML = `<div class="script"><div class="head"><h2>${esc(s.topic)}</h2><button class="ghost" data-shut>✕ Закрити</button></div><span class="hint">${s.words} слів, приблизно ${dur(s.seconds)}. Виділіть мишкою речення чи абзац, і з'явиться кнопка «Перекласти».</span>
     <h3>Сюжет</h3><div>${esc(s.plot)}</div>
-    ${s.holes?.length ? `<h3>Де глядач міг піти</h3><p class="hint">Claude прослухав текст як глядач. Ці місця передано редактору на переробку.</p>${list(s.holes.map(h => `Розділ ${h.chapter}: ${esc(h.why)}`))}` : ""}
+    ${s.holes?.length ? `<h3>Де глядач міг піти</h3><p class="hint">ШІ прослухав текст як глядач. Ці місця передано редактору на переробку.</p>${list(s.holes.map(h => `Розділ ${h.chapter}: ${esc(h.why)}`))}` : ""}
     <h3>Назва відео</h3><div class="titles">${s.titles.map((t, i) => `<div class="pick" data-tr="t${i}"><button class="ghost" data-title="${esc(t)}">Обрати</button><span>${esc(t)}</span></div>`).join("")}</div>
     <div class="line2"><h3>Сценарій</h3><button class="ghost" id="ukAll">Показати переклад</button></div>${s.moments ? `<p class="hint">Текст написано під архівні плівки: ${s.moments} готових моментів.</p>` : ""}<div class="body">${s.script.split(/\n+/).filter(x => x.trim()).map((x, i) => `<p data-tr="p${i}">${esc(x)}</p>`).join("")}</div>
     <h3>Хуманайзер</h3>${s.style_left.length ? list(s.style_left.map(esc)) : "<div>Зауважень немає.</div>"}
@@ -694,7 +705,9 @@ $("saveKeys").onclick = async () => { try { await api("keys", { pexels_key:$("kP
 $("shSearch").onclick = () => editShot({ action:"search", query:$("shQ").value, video:$("shV").checked }); $("shNo").onclick = () => editShot({ action:"nographic" });
 $("shF").onchange = async () => { const f = $("shF").files[0]; if (f) try { editShot({ action:"upload", file:await upload(f) }); } catch (e) { $("shMsg").textContent = e.message; } };
 $("openClaude").onclick = () => { $("mClaude").classList.add("on"); loadClaude(); }; $("cCheck").onclick = loadClaude;
-for (const [b, p] of [["cInstall", "install"], ["cLogin", "login"]]) $(b).onclick = async () => { $("cMsg").textContent = ""; try { await api("claude/" + p, {}); $("cState").textContent = "Завершіть крок у Терміналі, а потім натисніть «Перевірити»."; } catch (e) { $("cMsg").textContent = e.message; } };
+$("model").onchange = () => { localStorage.setItem("model", $("model").value); dot(); };
+$("mSave").onclick = async () => { $("aiMsg").textContent = ""; try { await api("gemini/key", { key:$("mKey").value }); $("mKey").value = ""; await loadClaude(); } catch (e) { $("aiMsg").textContent = e.message; } };
+for (const [b, p] of [["cInstall", "claude/install"], ["cLogin", "claude/login"], ["gInstall", "chatgpt/install"], ["gLogin", "chatgpt/login"]]) $(b).onclick = async () => { $("aiMsg").textContent = ""; try { await api(p, {}); $("aiMsg").textContent = "Завершіть крок у Терміналі, а потім натисніть «Перевірити»."; } catch (e) { $("aiMsg").textContent = e.message; } };
 let playing = "", readySamples = [], voiceStyle = "";
 player.onended = player.onpause = () => { playing = ""; if ($("mListen").classList.contains("on")) drawVoices(); };
 const heard = () => [...$("voice").options].map(o => info.voices.find(v => v.id === o.value)), jobNow = () => $("go").disabled;

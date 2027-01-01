@@ -32,6 +32,7 @@ class App(unittest.TestCase):
         fakes.make_mlx(cls.tmp / "lib")
         env = {**os.environ, "HOME": str(cls.tmp), "PYTHONPATH": f"{cls.tmp / 'lib'}:{ROOT}", "FAKE_STATE": str(cls.tmp / "state"), "VIDEO3D_NO_WINDOW": "1", "VIDEO3D_FAKE_CUT": "1",
                "VIDEO3D_PORT": str(cls.PORT), "VIDEO3D_HOME": str(cls.tmp / "video"), "VIDEO3D_VOICES": str(cls.tmp / "voices"), **fakes.make_claude(cls.tmp), **fakes.make_media(cls.tmp, ffmpeg_exe())}
+        env.update(fakes.make_others(cls.tmp, {k: env[k] for k in ("VIDEO3D_CLAUDE", "FAKE_SCENE")}))
         cls.app = subprocess.Popen([sys.executable, str(ROOT / "app.py")], env=env, stdout=subprocess.DEVNULL)
         for _ in range(50):
             try:
@@ -177,6 +178,63 @@ class Voices(App):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 self.call("/api/voice/sample", body)
             self.assertEqual(e.exception.code, 400)
+
+
+class Engines(App):
+    """ChatGPT і Gemini роблять ту саму роботу, що й Claude."""
+    PORT = 8790
+
+    def bad(self, path, body, text):
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.call(path, body)
+        self.assertIn(text, json.loads(e.exception.read())["error"])
+
+    def test_switch(self):
+        ai = lambda: {k: v["signed"] for k, v in self.call("/api/ai").items()}
+        self.assertEqual(ai(), {"claude": True, "chatgpt": False, "gemini": False})
+        ask = {"topic": "Lift", "lang": "en", "format": "how", "seconds": 30}
+        self.bad("/api/script", {**ask, "model": "gemini-pro"}, "Gemini ще не підключено")
+        self.bad("/api/gemini/key", {"key": "wrong-key-wrong-key-wrong"}, "не прийняв")
+        self.call("/api/gemini/key", {"key": "good-key-good-key-good"})
+        f = self.tmp / "video" / "gemini.key"
+        self.assertEqual((f.stat().st_mode & 0o777, "good-key" in json.dumps(self.call("/api/info"))), (0o600, False))
+
+        # Gemini: сценарій із пошуком, тимчасова відмова переживається, береться найновіша модель
+        self.call("/api/script", {**ask, "model": "gemini-pro"})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        self.assertTrue(j["result"]["script"] and j["result"]["sources"], j)
+        calls = fakes.Gemini.calls
+        self.assertIn("gemini-4-pro:", calls[0][0])
+        self.assertTrue(any(s and not k for _, s, k in calls) and any(k and not s for _, s, k in calls), calls)
+
+        # ChatGPT: ліміт зрозумілою мовою, потім те саме відео доробляє інший ШІ
+        state = self.tmp / "state.codex"
+        state.write_text("limit")
+        self.assertTrue(ai()["chatgpt"])
+        pid = self.call("/api/create", {"mode": "3d", "text": j["result"]["script"], "lang": "en", "aspect": "16:9", "voice": "preset:Ryan", "speed": 1, "pitch": 1, "model": "chatgpt"})["id"]
+        j = self.wait()
+        self.assertIn("оберіть інший ШІ", j["error"], j["log"])
+        self.bad("/api/model", {"id": pid, "model": "x"}, "Немає такого")
+        self.call("/api/model", {"id": pid, "model": "gemini-flash"})
+        self.assertEqual(self.call("/api/project?id=" + pid)["model"], "gemini-flash")
+        self.call("/api/model", {"id": pid, "model": "chatgpt"})
+        state.write_text("")
+        self.call("/api/resume", {"id": pid})
+        j = self.wait()
+        self.assertEqual(j["error"], "", j["log"])
+        self.assertTrue(self.call("/api/project?id=" + pid)["video"])
+        self.assertIn("high", state.read_text())
+        self.assertFalse([x for x in j["log"] if "Claude" in x], "у журналі ім'я того, хто працював")
+
+    def test_sources(self):
+        import engines
+        opens, engines.opens = engines.opens, lambda u: u if "real" in u else None
+        self.addCleanup(setattr, engines, "opens", opens)
+        out = {"s": [{"url": "https://real.org/a"}, {"url": "https://fake.org/b"}]}
+        self.assertEqual((engines.confirm(out, []), engines.confirm({"s": []}, [])), (["https://real.org/a"], ["-"]), "вигадане джерело не проходить")
+        self.assertEqual((opens("http://127.0.0.1/x"), opens("http://localhost/x")), (None, None))
+        self.assertFalse(engines.fits({"a": "1"}, {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}))
 
 
 class EndToEnd(App):

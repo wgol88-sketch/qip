@@ -1,5 +1,7 @@
 """Підставні Claude і голосові моделі для тесту. Справжніх запитів немає."""
 import json
+import os
+import re
 import subprocess
 import threading
 import time
@@ -385,6 +387,80 @@ def make_media(folder, ffmpeg):
     threading.Thread(target=s.serve_forever, daemon=True).start()
     root = f"http://127.0.0.1:{s.server_address[1]}"
     return {"VIDEO3D_COMMONS_ROOT": root, "VIDEO3D_ARCHIVE_ROOT": root, "VIDEO3D_PEXELS_ROOT": root, "VIDEO3D_PIXABAY_ROOT": root, "VIDEO3D_TELEGRAM_ROOT": root, "VIDEO3D_EU_API": root, "VIDEO3D_WH_ROOT": root}
+
+
+CODEX = r'''#!/usr/bin/env python3
+"""Фальшивий Codex: перевіряє прапорці справжнього й передає запит фальшивому claude."""
+import base64, json, os, subprocess, sys
+from pathlib import Path
+a = sys.argv[1:]
+home = Path(os.environ["FAKE_STATE"] + ".codex")
+if a == ["login", "status"]:
+    sys.exit(0 if home.exists() else 1)
+val = lambda n: a[a.index(n) + 1]
+assert a[0] == "exec" and a[-1] == "-" and val("-s") == "read-only" and "--ephemeral" in a and "--ignore-user-config" in a
+assert {"shell_tool", "unified_exec"} <= {a[i + 1] for i, x in enumerate(a) if x == "--disable"} and "OPENAI_API_KEY" not in a
+say = lambda **k: print(json.dumps(k), flush=True)
+if home.read_text() == "limit":
+    say(type="turn.failed", error={"message": "You have hit your usage limit."}); sys.exit(1)
+with open(home, "a") as f: f.write(val("--effort") + "\n")
+images = [{"type": "image", "source": {"data": base64.b64encode(Path(a[i + 1]).read_bytes()).decode()}} for i, x in enumerate(a) if x == "-i"]
+msg = json.dumps({"message": {"content": images + [{"type": "text", "text": sys.stdin.read()}]}})
+extra = ["--json-schema", Path(val("--output-schema")).read_text()] if "--output-schema" in a else []
+r = subprocess.run([os.environ["VIDEO3D_CLAUDE"], "-p", "--safe-mode", "--model", "opus", "--tools", "WebSearch" if val("--web-search") == "live" else "", *extra], input=msg + "\n", capture_output=True, text=True)
+sys.stderr.write(r.stderr)
+say(type="turn.started")
+for line in r.stdout.splitlines():
+    e = json.loads(line)
+    if e["type"] == "user": say(type="item.completed", item={"type": "web_search", "query": "q", "action": {"type": "open_page", "url": "https://navy.mil/x"}})
+    if e["type"] == "result":
+        out = e.get("structured_output"); say(type="item.completed", item={"type": "agent_message", "text": json.dumps(out) if out is not None else e["result"]})
+        say(type="turn.completed", usage={"output_tokens": 5})
+'''
+
+
+def found(text):
+    return [u for line in text.splitlines() if json.loads(line)["type"] == "user" for u in re.findall(r'"url":\s*"(https?://[^"]+)"', line.replace('\\"', '"'))]
+
+
+class Gemini(BaseHTTPRequestHandler):
+    """Фальшивий Gemini: ті самі відповіді фальшивого claude у форматі Google."""
+    calls, claude, env = [], "", {}
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, out):
+        b = json.dumps(out).encode()
+        self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        if self.headers["x-goog-api-key"] != "good-key-good-key-good":
+            return self.reply(400, {"error": {"message": "API key not valid."}})
+        self.reply(200, {"models": [{"name": "models/" + n, "supportedGenerationMethods": ["generateContent"]} for n in ("gemini-3.8-flash", "gemini-3.10-flash", "gemini-3.10-flash-lite", "gemini-4-pro", "gemini-5-pro-preview")]})
+
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        conf, text, search = b["generationConfig"], b["contents"][0]["parts"][-1]["text"], "tools" in b
+        Gemini.calls.append((self.path, search, "responseJsonSchema" in conf))
+        if len(Gemini.calls) == 1:
+            return self.reply(503, {"error": {"message": "overloaded"}})
+        form = conf.get("responseJsonSchema") or ("match this JSON Schema exactly:\n" in text and json.loads(text.rsplit("exactly:\n", 1)[1]))
+        r = subprocess.run([Gemini.claude, "-p", "--safe-mode", "--model", "opus", "--tools", "WebSearch" if search else "", *(["--json-schema", json.dumps(form)] if form else [])], input=json.dumps({"message": {"content": [{"type": "image"} for p in b["contents"][0]["parts"][:-1]] + [{"type": "text", "text": text.split("\n\nAnswer with one JSON")[0]}]}}) + "\n",
+                           capture_output=True, text=True, env={**os.environ, **Gemini.env})
+        e = json.loads(r.stdout.splitlines()[-1]); out = e.get("structured_output")
+        said = json.dumps(out) if out is not None else e["result"]
+        self.reply(200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": f"```json\n{said}\n```" if search else said}]}, "groundingMetadata": {"groundingChunks": [{"web": {"uri": u}} for u in found(r.stdout)]} if search else {}}], "usageMetadata": {"candidatesTokenCount": 3}})
+
+
+def make_others(folder, claude):
+    exe = Path(folder) / "codex"
+    exe.write_text(CODEX)
+    exe.chmod(0o755)
+    Gemini.calls, Gemini.claude, Gemini.env = [], claude["VIDEO3D_CLAUDE"], {**claude, "FAKE_STATE": str(Path(folder) / "state")}
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Gemini)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return {"VIDEO3D_CODEX": str(exe), "VIDEO3D_GEMINI_ROOT": f"http://127.0.0.1:{s.server_address[1]}"}
 
 
 def make_claude(folder):

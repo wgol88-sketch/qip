@@ -167,7 +167,9 @@ class DocMixin:
             json.dump(cfg, f)
 
     def doc_brain(self, model):
+        import engines
         from studio import VIDEO_DIR
+        self.who = engines.NAMES[engines.engine(model)]
         return DocBrain(model, self.log, self.cancelled.is_set, VIDEO_DIR / "tmp" / "claude")
 
     # --- теми
@@ -1021,7 +1023,7 @@ class DocMixin:
 
     def view_doc(self, p):
         inside = self.inserted(p)
-        out = {k: p.get(k) for k in ("id", "mode", "title", "text", "lang", "aspect", "duration", "video", "built", "dirty", "sources", "description")}
+        out = {k: p.get(k) for k in ("id", "model", "mode", "title", "text", "lang", "aspect", "duration", "video", "built", "dirty", "sources", "description")}
         out["chapters"] = [{"title": c["title"], "start": c.get("start")} for c in p["chapters"]]
         out["ready"] = "shots" in p and all("media" in s or k in inside for k, s in enumerate(p["shots"])) and all("planned" in c for c in p["chapters"])
         out["shots"] = [{"ch": s["ch"], "text": s["text"], "start": s["start"], "media": s.get("media"), "weak": bool(s.get("weak")), "show": s.get("show"), "query": (s.get("queries") or [""])[0],

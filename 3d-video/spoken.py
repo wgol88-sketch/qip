@@ -66,8 +66,7 @@ class SpokenMixin:
         return (self.spoken_all() if known is None else known).get(key(text, lang), text) if has_digit(text) else text
 
     def _words_brain(self):
-        from studio import VIDEO_DIR
-        return Brain("sonnet", self.log, self.cancelled.is_set, VIDEO_DIR / "tmp" / "claude")
+        return self.helper()
 
     def prepare_voice(self, texts, lang):
         """Для кожного речення з цифрами вимова словами. У субтитрах лишається написане."""

@@ -11,10 +11,11 @@ import subprocess
 import threading
 from pathlib import Path
 
+import engines
 from style import numbers, pace, robotic
 
 KIT = Path(__file__).resolve().parent / "kit"
-MODELS = {"opus": "Opus: найкращі сцени", "sonnet": "Sonnet: швидше й економніше"}
+MODELS = {"opus": "Claude Opus: найкращі сцени", "sonnet": "Claude Sonnet: швидше й економніше", **engines.MODELS}
 FORMATS = {
     "how": ("Як це працює", "explain how something works by staying with one real use of it from start to finish: open with a paradox, show every part at the moment it is needed, let each solution cause the next problem, end with where it is still used"),
     "story": ("Історія з поворотом", "a true story with a twist: open inside the tense moment, go back to explain, let every way out create the next difficulty, pay the twist off at the very end"),
@@ -70,7 +71,8 @@ def plain_env():
     env = dict(os.environ)
     if "darwin" in os.uname().sysname.lower():
         # інакше запити йшли б за окрему плату через API, а не через підписку
-        env.pop("ANTHROPIC_API_KEY", None)
+        for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"):
+            env.pop(k, None)
     env["PATH"] = os.pathsep.join([env.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/bin")])
     env.pop("CLAUDECODE", None)
     return env
@@ -79,27 +81,17 @@ def plain_env():
 class Brain:
     """log(text) повідомляє про перебіг; stopped() -> bool перериває роботу."""
 
-    def __init__(self, model, log, stopped, workdir):
+    def __init__(self, model, log, stopped, workdir, light=False):
+        self.light = light  # допоміжна робота: простіша модель того самого ШІ
         self.model = model if model in MODELS else "opus"
         self.log, self.stopped, self.workdir = log, stopped, Path(workdir)
         self.tokens = 0
 
-    def ask(self, system, prompt, schema=None, images=(), search=False, timeout=1500, model=None):
-        exe = find_claude()
-        if not exe:
-            raise BrainError("Не знайдено Claude Code. Встановіть його та увійдіть у свій акаунт: інструкція у вікні «Claude».")
+    def run(self, cmd, text, timeout, name):
+        """Запускає програму ШІ: (рядки відповіді, рядки помилок). Зупинка й час перевіряються щопівсекунди."""
         self.workdir.mkdir(parents=True, exist_ok=True)
-        cmd = [exe, "-p", "--model", model or self.model, "--system-prompt", system, "--no-session-persistence", "--safe-mode", "--strict-mcp-config",
-               "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "WebSearch" if search else ""]
-        if search:
-            cmd += ["--allowedTools", "WebSearch"]
-        if schema:
-            cmd += ["--json-schema", json.dumps(schema)]
-        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(Path(i).read_bytes()).decode()}} for i in images]
-        message = {"type": "user", "message": {"role": "user", "content": content + [{"type": "text", "text": prompt}]}}
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                cwd=self.workdir, env=plain_env())
-        done, state, errors = threading.Event(), {"why": None}, []
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=self.workdir, env=plain_env())
+        done, state, errors, lines = threading.Event(), {"why": None}, [], []
 
         def watch():
             waited = 0.0
@@ -112,29 +104,47 @@ class Brain:
 
         threading.Thread(target=watch, daemon=True).start()
         threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True).start()
-        result, urls = None, []
         try:
             try:
-                proc.stdin.write(json.dumps(message) + "\n")
+                proc.stdin.write(text)
                 proc.stdin.close()
             except BrokenPipeError:
                 pass
-            for line in proc.stdout:
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                if event.get("type") == "result":
-                    result = event
-                elif event.get("type") == "user":
-                    urls += re.findall(r'"url":\s*"(https?://[^"]+)"', json.dumps(event).replace('\\"', '"'))
+            lines.extend(proc.stdout)
             proc.wait()
         finally:
             done.set()
         if state["why"] == "stop":
             raise BrainError("Зупинено.")
         if state["why"] == "timeout":
-            raise BrainError("Claude не відповів вчасно. Натисніть «Продовжити».")
+            raise BrainError(f"{name} не відповів вчасно. Натисніть «Продовжити».")
+        return lines, errors
+
+    def ask(self, system, prompt, schema=None, images=(), search=False, timeout=1500, model=None):
+        if engines.engine(self.model) != "claude":  # «sonnet» в окремих кроках означає «простіша робота»
+            return engines.ask(self, self.model, system, prompt, schema, images, search, timeout, self.light or model == "sonnet")
+        exe = find_claude()
+        if not exe:
+            raise BrainError("Не знайдено Claude Code. Відкрийте вікно «ШІ» і натисніть «Встановити» або оберіть інший ШІ.")
+        cmd = [exe, "-p", "--model", model or ("sonnet" if self.light else self.model), "--system-prompt", system, "--no-session-persistence", "--safe-mode", "--strict-mcp-config",
+               "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "WebSearch" if search else ""]
+        if search:
+            cmd += ["--allowedTools", "WebSearch"]
+        if schema:
+            cmd += ["--json-schema", json.dumps(schema)]
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(Path(i).read_bytes()).decode()}} for i in images]
+        message = {"type": "user", "message": {"role": "user", "content": content + [{"type": "text", "text": prompt}]}}
+        lines, errors = self.run(cmd, json.dumps(message) + "\n", timeout, "Claude")
+        result, urls = None, []
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "result":
+                result = event
+            elif event.get("type") == "user":
+                urls += re.findall(r'"url":\s*"(https?://[^"]+)"', json.dumps(event).replace('\\"', '"'))
         if not result or result.get("is_error"):
             raise BrainError(self.explain(str((result or {}).get("result") or "") or "".join(errors[-5:])))
         usage = result.get("usage") or {}
@@ -148,9 +158,9 @@ class Brain:
     def explain(msg):
         low = msg.lower()
         if "login" in low or "authenticat" in low or "oauth" in low or "401" in low:
-            return "Claude Code не ввійшов в акаунт. Відкрийте вікно «Claude» і натисніть «Увійти»."
+            return "Claude Code не ввійшов в акаунт. Відкрийте вікно «ШІ» і натисніть «Увійти»."
         if "limit" in low:
-            return f"Ліміт підписки Claude вичерпано. Зроблене збережено: натисніть «Продовжити», коли ліміт відновиться.\n{msg[:300]}"
+            return f"Ліміт підписки Claude вичерпано. Зроблене збережено: натисніть «Продовжити», коли ліміт відновиться, або оберіть інший ШІ.\n{msg[:300]}"
         return f"Помилка Claude Code: {msg[:500] or 'невідома'}"
 
     # ---------- теми ----------
