@@ -461,7 +461,7 @@ function drawFix() {
 const when = v => v ? new Date(v * 1000).toLocaleString("uk", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
 async function renew(send) {
   const buttons = [...$("mUpdate").querySelectorAll("button")]; buttons.forEach(b => b.disabled = true); $("uMsg").textContent = "Перевіряю і ставлю нову версію…";
-  try { const d = await send(); $("uFound").innerHTML = ""; $("uMsg").textContent = `Готово: версія від ${when(d.version)}. Програма закриється й відкриється знову.`; }
+  try { const d = await send(); $("uFound").innerHTML = ""; $("uMsg").textContent = `Готово: версія від ${when(d.version)}. Програма закриється й відкриється знову. Якщо за хвилину вона не відкрилася, запустіть «Розріз» самі.`; }
   catch (e) { $("uMsg").textContent = e.message; buttons.forEach(b => b.disabled = false); }
 }
 $("openUpdate").onclick = async () => {

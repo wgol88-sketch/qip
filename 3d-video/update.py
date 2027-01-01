@@ -165,19 +165,28 @@ def install(source, root=HERE):
 
 
 def restart(close):
-    """Нову версію відкриває окремий процес, щойно ця програма закриється."""
-    if sys.platform == "darwin":
-        subprocess.run(["/bin/bash", "static/app.sh"], cwd=HERE, check=False)
-        app = Path.home() / "Applications" / "Розріз.app"
-        home = app / "Contents" / "Resources" / "home"
-        mine = home.is_file() and Path(home.read_text().strip()).resolve() == HERE
-        subprocess.Popen(["/bin/bash", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep .3; done; exec open "$2"', "restart",
-                          str(os.getpid()), str(app if mine else HERE / "Розріз.command")], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
+    """Нову версію відкриває окремий процес, щойно ця програма закриється. Перебіг видно в Rozriz-restart.log."""
     def leave():
         time.sleep(1.5)  # сторінка встигає отримати відповідь
+        threading.Timer(6, os._exit, (0,)).start()  # вікно не закрилося саме
         close()
-        time.sleep(6)
-        os._exit(0)  # вікно не закрилося саме
-    threading.Thread(target=leave, daemon=True).start()
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(["/bin/bash", "static/app.sh"], cwd=HERE, check=False, timeout=20)
+            app = Path.home() / "Applications" / "Розріз.app"
+            home, logs = app / "Contents" / "Resources" / "home", Path.home() / "Library" / "Logs"
+            mine = home.is_file() and Path(home.read_text().strip()).resolve() == HERE
+            logs.mkdir(parents=True, exist_ok=True)
+            with open(logs / "Rozriz-restart.log", "w") as log:
+                subprocess.Popen(["/bin/bash", "static/restart.sh", str(os.getpid()), str(app) if mine else ""], cwd=HERE, start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    finally:
+        threading.Thread(target=leave, daemon=True).start()
+
+
+def started(root=HERE):
+    """Знак для restart.sh, що нова програма справді відкрилася."""
+    try:
+        (root / ".started").touch()
+    except OSError:
+        pass

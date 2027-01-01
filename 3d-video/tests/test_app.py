@@ -6,6 +6,7 @@ import zipfile
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -913,6 +914,32 @@ class Update(unittest.TestCase):
         self.assertTrue(os.access(self.home / "Розріз.command", os.X_OK))
         self.assertFalse(list(self.tmp.rglob("evil.py")))
         self.app.wait(timeout=15)  # сама закривається, щоб відкрилася нова
+
+    def test_restart(self):
+        """Стара не закривається, open мовчки нічого не робить: нова програма все одно має запуститися, і лише одна."""
+        bins, log = self.tmp / "bin", self.tmp / "log"
+        bins.mkdir()
+        (self.home / ".venv" / "bin").mkdir()
+        (self.home / ".venv" / "bin" / "python").write_text(f"#!/bin/bash\n[ \"$1\" = -c ] && exit\necho direct >> '{log}'\ntouch .started\n")
+        (self.home / ".venv" / "bin" / "python").chmod(0o755)
+        shutil.copy(self.home / "requirements.txt", self.home / ".venv" / "requirements.installed")
+
+        def go(opens, pid):
+            log.write_text("")
+            (bins / "open").write_text(f"#!/bin/bash\necho \"open $*\" >> '{log}'\n{opens}\n")
+            (bins / "open").chmod(0o755)
+            subprocess.run(["/bin/bash", "static/restart.sh", str(pid), "/x/R.app"], cwd=self.home, timeout=30, stdout=subprocess.DEVNULL,
+                           env={**os.environ, "PATH": f"{bins}:{os.environ['PATH']}", "RESTART_PAUSE": ".05"})
+            return log.read_text().split("\n")[:-1]
+        stuck = subprocess.Popen(["sleep", "60"])
+        threading.Timer(.1, stuck.wait).start()
+        self.assertEqual(go("touch .started", stuck.pid), ["open -n /x/R.app"])
+        self.assertEqual(stuck.returncode, -9)
+        self.assertEqual(go("exit 0", stuck.pid), ["open -n /x/R.app", "direct"])
+        self.assertEqual(go("exit 1", stuck.pid), ["open -n /x/R.app", "direct"])
+        (self.home / "requirements.txt").write_text("new")
+        self.assertEqual(go("exit 0", stuck.pid), ["open Розріз.command"])
+        self.assertTrue((self.home / ".started").exists() is False)
 
 
 class Kit(unittest.TestCase):

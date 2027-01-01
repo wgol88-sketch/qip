@@ -396,6 +396,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     print(f"{APP_NAME} працює: {url}", flush=True)
+    update.started()
     try:
         if os.environ.get("VIDEO3D_NO_WINDOW"):
             threading.Event().wait()
