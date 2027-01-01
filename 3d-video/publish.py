@@ -9,7 +9,7 @@ import uuid
 from brain import BrainError, list_, obj, text_
 
 SHEET_MAX = 24
-OWN = ("paper", "torn", "slit")  # власний стиль: світлий або яскравий, бо темні обкладинки із золотом робить кожен
+OWN = ("paper", "torn", "slit")  # світлі вигляди, які вибирають у списку під обкладинкою
 COLORS = ("yellow", "red", "orange", "cyan")
 LOOKS = ("big", "issue", "plates", "clean") + OWN
 BAND = {"de": "NACHRICHTEN", "en": "NEWS", "es": "NOTICIAS", "ru": "НОВОСТИ", "fr": "ACTUALITÉS", "it": "NOTIZIE", "pt": "NOTÍCIAS", "uk": "НОВИНИ", "sv": "NYHETER"}
@@ -45,17 +45,17 @@ LOOK_RULES = {
 
 
 def cover_plan(p):
-    """Новини мають свої вигляди: випуск дня, плашки, чисте фото. Решта відео: власний стиль, перший той, якого давно не було."""
-    return tuple(p.get("cover_looks") or OWN) if p.get("style") != "news" else ("plates", "clean", "big") if p.get("deep") else ("issue", "plates", "clean")
+    """Новини мають свої вигляди: випуск дня, плашки, чисте фото. Решта відео: великі слова; світлі вигляди автор вибирає сам."""
+    return ("big",) * 3 if p.get("style") != "news" else ("plates", "clean", "big") if p.get("deep") else ("issue", "plates", "clean")
 
 
 def look_rules(p):
     plan = cover_plan(p)
     earlier = "\n".join(f"- {x}" for x in p.get("cover_past") or [])
     if p.get("style") != "news":
-        return "\nThe three thumbnails have fixed looks, in this order:\n" + "\n".join(f"{i + 1}. {LOOK_RULES[x]}." for i, x in enumerate(plan)) + """
-In these looks `people` is empty, `mark` is none, and colours are assigned by the program. The three show different frames and different words.
-The channel must not look like its competitors: nothing in the words may copy a title or thumbnail of an existing video found in the search, and no worn formulas (a bare name of the thing alone, "year -> year", SECRET, SHOCKING, THE TRUTH, "what they hide"). Take a concrete detail that only this video has.""" + (f"\nEarlier thumbnails of this channel; do not repeat their words, their question or the same kind of picture:\n{earlier}" if earlier else "")
+        return """
+`more` holds one other frame that shows the other side of the same question; it is used only if the author switches the look.
+Nothing in the words may copy a title or thumbnail of an existing video found in the search. Take a concrete detail that only this video has.""" + (f"\nEarlier thumbnails of this channel; do not repeat their words, their question or the same kind of picture:\n{earlier}" if earlier else "")
     return "\nThis is a news video, so the three thumbnails have fixed looks, in this order:\n" + "\n".join(f"{i + 1}. {LOOK_RULES[x]}." for i, x in enumerate(plan)) + "\nIn these looks (except the one with huge words) `people` is empty and `zoom` is used to make the subject large. Never the same frame twice in one thumbnail. A small fact shown truthfully beats a dramatic one from another event."
 
 
@@ -261,13 +261,9 @@ class PublishMixin:
                 break
         return out
 
-    def fresh_looks(self, p):
-        """Порядок виглядів і кольорів: спершу те, чого в останніх відео не було."""
-        past = self.cover_past(p)
-        age = lambda key, v: next((i for i, cs in enumerate(past) if cs[0].get(key) == v), 99)
-        p["cover_past"] = [f"{c['text'] or '(no words)'}; shows {c['shows']}" for cs in past for c in cs[:3]]
-        p["cover_looks"] = sorted(OWN, key=lambda v: -age("look", v))
-        return sorted(COLORS, key=lambda v: -age("color", v))
+    def remember(self, p):
+        """Слова й картинки минулих обкладинок для запиту до ШІ."""
+        p["cover_past"] = [f"{c['text'] or '(no words)'}; shows {c['shows']}" for cs in self.cover_past(p) for c in cs[:3]]
 
     # --- кадри для обкладинок
     def cover_frames(self, p):
@@ -441,11 +437,12 @@ class PublishMixin:
         d, work = self.dir(p["id"]), VIDEO_DIR / "tmp" / uuid.uuid4().hex
         work.mkdir(parents=True)
         news = p.get("style") == "news"
-        tones = COLORS if news else self.fresh_looks(p)
+        if not news:
+            self.remember(p)
         plan = cover_plan(p)
 
-        def looks(covers):  # вигляд призначає програма; рамка новин завжди одного кольору, решта щоразу інша
-            return [{**c, "look": x, **({"color": "red"} if x == "clean" else {} if news else {"color": tones[i], "mark": "none", "people": []})} for i, (c, x) in enumerate(zip(covers, plan))]
+        def looks(covers):  # вигляд призначає програма; рамка новин завжди одного кольору
+            return [{**c, "look": x, **({"color": "red"} if x == "clean" else {})} for c, x in zip(covers, plan)]
         try:
             self.stage("Відбираю кадри для обкладинки")
             frames, brain = self.cover_frames(p), self.brain(p.get("model"))

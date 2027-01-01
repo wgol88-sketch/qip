@@ -606,15 +606,14 @@ class Documentary(App):
         s = p["seo"]
         self.assertTrue(s, j["log"])
         self.assertEqual((len(s["titles"]), s["titles"][0]["text"], s["hashtags"], len(s["covers"])), (5, "Titel 0", ["#Schiff", "#SeeFahrt"], 3), j["log"])
-        self.assertEqual([(c["look"], c["color"]) for c in s["covers"]], [("paper", "yellow"), ("torn", "red"), ("slit", "orange")], "власний стиль, три різні кольори")
+        self.assertEqual([c["look"] for c in s["covers"]], ["big"] * 3)
         import publish
         import studio
         old, studio.VIDEO_DIR = studio.VIDEO_DIR, d.parent.parent
         self.addCleanup(setattr, studio, "VIDEO_DIR", old)
         mind = studio.Studio()
         q = {**json.loads((d / "project.json").read_text()), "id": "20270101-100000-abcdef"}  # наступне відео каналу
-        nxt = mind.fresh_looks(q)
-        self.assertEqual((q["cover_looks"], nxt), (["torn", "slit", "paper"], ["red", "orange", "cyan", "yellow"]), "наступне починає з іншого вигляду й кольору")
+        mind.remember(q)  # наступне відео каналу пам'ятає попереднє
         self.assertIn("do not repeat their words", publish.look_rules(q))
         self.assertIn("Größter Verlust; shows", publish.look_rules(q))
         self.assertEqual(mind.cover_past({**q, "lang": "sv"}), [], "інша мова, інший канал")
