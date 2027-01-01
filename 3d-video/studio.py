@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 from adcheck import AdMixin
+from subs import SubsMixin
 import engines
 from brain import MODELS, Brain, BrainError, list_, obj, text_
 from style import join_abbr
@@ -160,7 +161,7 @@ def srt_time(t):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin, SpokenMixin, AdMixin):
+class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixin, FootageMixin, RevoiceMixin, MannerMixin, SpokenMixin, AdMixin, SubsMixin):
     prefix = ""  # «3D-сцена 2 з 8. » перед назвою етапу
 
     def __init__(self):
@@ -691,6 +692,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
             made = self.run_doc(p)
             self.auto_ads(p)
             self.auto_package(p)
+            self.auto_subs(p)
             return made
         if "words" not in p:
             self.narrate(p)
@@ -698,6 +700,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
             self.scene(p)
         made = self.render(p)
         self.auto_package(p)
+        self.auto_subs(p)
         return made
 
     def write_script(self, body):
@@ -812,7 +815,7 @@ class Studio(DocMixin, PublishMixin, NewsMixin, ChatMixin, FreshMixin, ProofMixi
         p, d = self.load(pid), self.dir(pid)
         if p.get("mode") == "doc":
             return self.view_doc(p)
-        p["seo"] = self.view_seo(p)
+        p["seo"], p["subs"] = self.view_seo(p), self.subs_view(p)
         for k in ("words", "voice", "facts", "sounds"):
             p.pop(k, None)
         p["stills"] = sorted(f.name for f in d.glob("still-*.jpg"))

@@ -374,6 +374,19 @@ function bindYoutube(p) {
   if ($("ytUk")) $("ytUk").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("cover", { id:p.id, translate:true })); };
   $("ytOwn").onclick = () => $("ytFile").click(); $("ytFile").onchange = () => { const f = $("ytFile").files[0]; if (f) run(async () => api("cover", { id:p.id, file:await upload(f) })); };
 }
+// субтитри іншими мовами: файл, назва й опис для кожної мови
+function subtitles(p) {
+  const s = p.subs; if (!s) return ""; const dis = polling || p.dirty ? "disabled" : "";
+  return `<section class="yt"><div class="line"><div><h2>Субтитри іншими мовами</h2><span class="hint">Для кожного нового відео готуються самі. Позначені мови запам'ятовуються. У YouTube Студії: відео → «Мови» → «Додати мову» → біля субтитрів «Додати» → «Завантажити файл» → «З часовими мітками».</span></div><button class="${s.ready.length ? "ghost" : "btn"}" id="subGo" ${dis}>Зробити субтитри</button></div>
+    <div class="line" style="justify-content:flex-start;gap:6px 16px">${s.langs.map(l => `<label class="check" title="${esc(l.where)}"><input type="checkbox" data-sub="${l.id}" ${s.want.includes(l.id) ? "checked" : ""}> ${l.name}</label>`).join("")}</div>
+    ${s.ready.length ? `<div><ol>${s.ready.map(l => `<li class="line"><div><b>${l.name}</b>${l.stale ? ' <span class="hint">озвучку змінено, зробіть ще раз</span>' : ""}<br>${esc(l.title)}</div><span class="line" style="flex:none"><button class="ghost" data-subfile="${l.file}">Файл</button><button class="ghost" data-subtitle="${l.id}">Назва</button>${l.description ? `<button class="ghost" data-subabout="${l.id}">Опис</button>` : ""}</span></li>`).join("")}</ol><span class="hint">«Файл» показує субтитри у Finder. «Назва» й «Опис» копіюють переклад. Субтитри мовою відео: subtitles.srt у тій самій теці.</span></div>` : ""}</section>`;
+}
+function bindSubs(p) {
+  if (!p.subs) return; const all = q => $("view").querySelectorAll(q), by = id => p.subs.ready.find(l => l.id === id), picked = () => [...all("[data-sub]")].filter(x => x.checked).map(x => x.dataset.sub);
+  all("[data-sub]").forEach(x => x.onchange = () => { p.subs.want = picked(); const own = localStorage.getItem("subs")?.split(",").filter(k => !p.subs.langs.some(l => l.id === k)) ?? [p.lang]; localStorage.setItem("subs", [...p.subs.want, ...own].filter(Boolean).join(",")); });
+  $("subGo").onclick = async () => { const langs = picked(); if (!langs.length) return alert("Позначте хоча б одну мову."); if (await ready(p.model || "opus")) run(() => api("subs", { id:p.id, langs })); };
+  all("[data-subfile]").forEach(b => b.onclick = () => api("reveal", { id:p.id, name:b.dataset.subfile })); all("[data-subtitle]").forEach(b => b.onclick = () => copy(by(b.dataset.subtitle).title, b)); all("[data-subabout]").forEach(b => b.onclick = () => copy(by(b.dataset.subabout).description, b));
+}
 function adcheck(p) {
   if (!p.video) return ""; const a = p.ads, dis = polling ? "disabled" : "";
   if (!a) return p.dirty ? "" : `<section class="yt"><div class="line"><div><h2>Перевірка для монетизації</h2><span class="hint">ШІ перегляне кадри готового відео: кров, тіла, оголеність, символіка ненависті, чужі логотипи.</span></div><button class="btn" id="adGo" ${dis}>Перевірити</button></div></section>`;
@@ -405,11 +418,11 @@ function renderDoc() {
     ${!polling && p.ready && p.shots.some(s => !s.insert && s.media) ? '<button class="ghost" id="rematch">Підібрати кадри заново за текстом</button><span class="hint">ШІ звірить кожен кадр з озвучкою. Обране вами вручну залишиться.</span>' : ""}
     ${three && p.video ? `<div class="wish"><label class="t" for="wish" style="margin:0">Що змінити у 3D-сцені?</label>${threes.length > 1 ? `<select id="wScene">${threes.map(s => `<option value="${s.insert}">${clock(s.start)} · ${esc(s.text.slice(0, 50))}</option>`).join("")}</select>` : ""}<textarea id="wish" rows="2" placeholder="Покажи клапан ближче"></textarea><button class="ghost" id="change">Змінити 3D</button></div>` : ""}
     ${p.voice?.length ? `<button class="ghost ${doubts(p) ? "alarm" : ""}" id="openFix">${doubts(p) ? `Перевірити голос: сумнівних речень ${doubts(p)}` : "Послухати й виправити голос"}</button>` : ""}
-    <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${p.fresh?.links?.length ? `<details class="script"><summary>Ще свіжі ролики до цих новин: ${p.fresh.links.length}</summary><p class="hint">Telegram віддає їх лише в застосунку. Відкрийте, збережіть і поставте в кадр через «Замінити».</p><ul>${p.fresh.links.map(x => `<li><b>${esc(x.chapter)}</b>: <a href="${/^https:/.test(x.page) ? esc(x.page) : "#"}" target="_blank" rel="noreferrer">${esc(x.name)}, ${clock(x.duration)}</a> <span class="hint">${esc(x.text)}</span></li>`).join("")}</ul></details>` : ""}${adcheck(p)}${youtube(p)}
+    <button class="ghost" id="reuse">Взяти текст для нового відео</button>${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${p.fresh?.links?.length ? `<details class="script"><summary>Ще свіжі ролики до цих новин: ${p.fresh.links.length}</summary><p class="hint">Telegram віддає їх лише в застосунку. Відкрийте, збережіть і поставте в кадр через «Замінити».</p><ul>${p.fresh.links.map(x => `<li><b>${esc(x.chapter)}</b>: <a href="${/^https:/.test(x.page) ? esc(x.page) : "#"}" target="_blank" rel="noreferrer">${esc(x.name)}, ${clock(x.duration)}</a> <span class="hint">${esc(x.text)}</span></li>`).join("")}</ul></details>` : ""}${adcheck(p)}${youtube(p)}${subtitles(p)}
     ${p.chapters.map((c, n) => { const list = p.shots.map((s, i) => [s, i]).filter(([s]) => s.ch === n); return `${c.title ? `<h3 class="chap">${c.start != null ? `<span>${clock(c.start)}</span>` : ""}${esc(c.title)}</h3>` : '<div style="height:14px"></div>'}
       <div class="scenes">${list.map(([s, i]) => `<div class="scene ${s.weak ? "weak" : ""}"><button class="num" data-num="${i + 1}" title="Додати кадр ${i + 1} в чат">${i + 1}</button>${pic(s)}<div class="b"><p>${esc(s.text)}</p><span class="hint">${clock(s.start)}${s.insert ? ' · <span class="tag">3D</span>' : ""}${s.graphic ? " · " + names[s.graphic] : ""}${s.weak ? " · <b>перевірте фото</b>" : ""}</span>
       ${s.insert || !("media" in s) || !s.media && !s.options.length && !p.ready ? "" : `<button class="ghost" data-shot="${i}">Замінити</button>`}</div></div>`).join("")}</div>`; }).join("")}`;
-  bindYoutube(p); bindAds(p);
+  bindYoutube(p); bindAds(p); bindSubs(p);
   if ($("wScene") && threes.some(s => s.insert === scene)) $("wScene").value = scene;
   if ($("wish")) { $("wish").value = wish; $("change").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("change", { id:$("wScene")?.value || three.insert, wish:$("wish").value }), () => { $("wish").value = ""; }); }; }
   bindAI(p); if ($("resume")) $("resume").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("resume", { id:p.id })); };
@@ -506,9 +519,9 @@ function render() {
       <button class="btn" id="change">Змінити</button></div>` : ""}
     ${p.undo && p.video ? '<button class="ghost" id="undo">Повернути попередній варіант</button>' : ""}
     <button class="ghost" id="reuse">Взяти текст для нового відео</button>
-    ${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${youtube(p)}
+    ${p.video ? '<button class="ghost" id="reveal">Показати у Finder</button>' : ""}</div></div>${youtube(p)}${subtitles(p)}
     <div class="scenes">${p.stills.map((s, i) => `<div class="scene shot"><img class="pic" src="${media(s, p.looked)}" alt="Сцена ${i + 1}"><div class="b"><p>${esc(p.lines?.[i]?.text)}</p><span class="hint">Сцена ${i + 1} · ${Math.round(p.lines?.[i]?.length || 0)} с</span></div></div>`).join("")}</div>`;
-  bindYoutube(p);
+  bindYoutube(p); bindSubs(p);
   if ($("wish")) { $("wish").value = wish; $("wShot").value = shot; $("change").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("change", { id:p.id, wish:$("wish").value, shot:$("wShot").value === "" ? null : +$("wShot").value }), () => { $("wish").value = ""; }); }; }
   bindAI(p); if ($("resume")) $("resume").onclick = async () => { if (await ready(p.model || "opus")) run(() => api("resume", { id:p.id })); };
   if ($("undo")) $("undo").onclick = () => run(() => api("undo", { id:p.id }));

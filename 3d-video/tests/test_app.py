@@ -180,6 +180,21 @@ class Voices(App):
             self.assertEqual(e.exception.code, 400)
 
 
+class Subs(unittest.TestCase):
+    def test_cues(self):
+        import subs
+        long = "Nel marzo 1945 la nave fu colpita da un aereo, ma l'equipaggio riuscì a tenerla a galla per tre giorni interi, finché un rimorchiatore non arrivò da sud."
+        out = subs.cues([(long, 1, 11), ("Poi silenzio.", 11.2, 11.6), ("Fine.", 20, 20.4)], "it")
+        self.assertEqual(" ".join(x[2].replace("\n", " ") for x in out), long + " Poi silenzio. Fine.")
+        self.assertTrue(all(len(l) <= 42 for x in out for l in x[2].split("\n")) and all(x[2].count("\n") < 2 for x in out), out)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(out, out[1:])) and out[-2][1] - out[-2][0] >= 1.19, out)
+        ja = subs.cues([("一九四五年三月、この船は飛行機の攻撃を受けましたが、乗組員は三日間にわたって船を沈めずに守り続け、南から曳船が来るのを待っていました。", 0, 9)], "ja")
+        self.assertTrue(len(ja) > 1 and all(len(l) <= 24 for x in ja for l in x[2].split("\n")), ja)
+        # «6. März» не кінець речення: межі беруться з тексту
+        words = [{"w": w, "s": i, "e": i + .9} for i, w in enumerate("Am 6. März sank sie. Niemand sah es.".split())]
+        self.assertEqual([x[0] for x in subs.sentences_of({"sentences": ["Am 6. März sank sie.", "Niemand sah es."], "words": words})], ["Am 6. März sank sie.", "Niemand sah es."])
+
+
 class Engines(App):
     """ChatGPT і Gemini роблять ту саму роботу, що й Claude."""
     PORT = 8790
@@ -601,6 +616,20 @@ class Documentary(App):
         for part in ("00:00 Part 1", "US Navy (Public domain)", "https://navy.mil/x"):
             self.assertIn(part, about)
         self.assertEqual([x["id"] for x in self.call("/api/projects")], [pid], "3D-вставка не показується окремим відео")
+
+        # субтитри іншими мовами: самі після монтажу, без мови відео, змінюється лише перекладене
+        sb, said = p["subs"], lambda: (self.tmp / "state.claude").read_text().split("\n")
+        self.assertEqual([x["id"] for x in sb["ready"]], [x for x in ("en", "no", "de", "da", "sv", "nl", "fr", "it") if x != p["lang"]], j["log"])
+        self.assertEqual((sb["ready"][0]["title"], sb["ready"][0]["stale"]), ("Titolo x", False))
+        text = (d / "subtitles-it.srt").read_text()
+        times = [tuple(int(h) * 3600 + int(m) * 60 + float(s.replace(",", ".")) for h, m, s in (x.split(":") for x in l.split(" --> "))) for l in text.splitlines() if " --> " in l]
+        self.assertTrue(text.startswith("1\n00:00:0") and "TR " in text and all(a < b for a, b in times) and all(x[1] <= y[0] for x, y in zip(times, times[1:])) and times[-1][1] <= p["duration"] + .1, text[:300])
+        n = said().count("subs-Italian")
+        self.call("/api/subs", {"id": pid, "langs": ["it", "ja", p["lang"]]})
+        self.assertEqual(self.wait()["error"], "")
+        self.assertEqual((said().count("subs-Italian"), "subs-Japanese" in said()), (n, True), "перекладене вдруге не питаємо")
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/subs", {"id": pid, "langs": [p["lang"]]})
 
         # матеріали для YouTube готуються самі й лишаються в межах YouTube
         s = p["seo"]

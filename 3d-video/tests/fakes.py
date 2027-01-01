@@ -150,6 +150,11 @@ elif text.startswith("Write the numbers as words"):
 elif text.startswith("Advertiser check"):
     n = count("ads"); assert len(images) == 1; ids = [int(x) for x in re.findall(r"^FRAME (\d+):", text, re.M)]
     out = {"frames": [{"frame": ids[0], "level": "replace", "kind": "watermark", "why": "Видно водяний знак"}, {"frame": ids[-1], "level": "look", "kind": "hate", "why": "Символ на тлі"}, {"frame": 999, "level": "replace", "kind": "death", "why": "x"}] if n == 1 else []}
+elif text.startswith("Subtitles in "):
+    count("subs-" + re.search(r"Subtitles in (.*?) for", text)[1]); rows = re.findall(r"^\[(\d+)\] (.*)$", text, re.M)
+    out = {"lines": [{"n": int(i), "text": f"TR {t}"} for i, t in rows][:-1 if len(rows) > 2 else None]}
+elif text.startswith("Translate into ") and "for YouTube viewers" in text:
+    count("subs-head"); out = {"title": "Titolo <x>", "description": "Testo"}
 elif text.startswith("Judge these thumbnails"):
     count("judge"); assert len(images) == 5
     out = {"covers": [{**json.loads(x), "idea": "Нове", **({"zoom": 1.5} if i == 0 else {})} for i, x in enumerate(re.findall(r"^Image \d+: (.*)$", text, re.M))]}

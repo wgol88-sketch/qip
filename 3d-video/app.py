@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"Внутрішня помилка: {e}"}, 500)
 
     def _act(self, path, body):
-        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat", "/api/translate", "/api/manners/learn"):
+        if path in ("/api/script", "/api/create", "/api/resume", "/api/change", "/api/more-video", "/api/rematch", "/api/topics", "/api/package", "/api/news", "/api/news/write", "/api/news/proof", "/api/news/footage", "/api/chat", "/api/translate", "/api/manners/learn", "/api/subs"):
             who = engines.engine(chosen(body))
             if not {"claude": find_claude, "chatgpt": engines.find_codex, "gemini": engines.key}[who]():
                 raise VideoError(f"{engines.NAMES[who]} ще не підключено: кнопка «ШІ» вгорі.")
@@ -275,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
             return studio.revoice(body)
         if path == "/api/translate":
             return studio.translate(body)
+        if path == "/api/subs":
+            return studio.start_subs(body)
         if path == "/api/ads":
             return studio.ads(body)
         if path == "/api/shot":
@@ -338,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/reveal":
             d = studio.dir(body.get("id"))
             if sys.platform == "darwin":
-                subprocess.Popen(["open", "-R", str(d / "video.mp4")] if (d / "video.mp4").exists() else ["open", str(d)])
+                subprocess.Popen(["open", "-R", str(studio.file(body.get("id"), str(body.get("name") or "")) or d / "video.mp4")] if (d / "video.mp4").exists() else ["open", str(d)])
             return None
         raise VideoError("Невідома дія.")
 
